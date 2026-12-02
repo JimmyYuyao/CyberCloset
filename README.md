@@ -33,6 +33,7 @@ openspec validate --all --strict
 adb devices -l
 node scripts/android-smoke.mjs emulator-5554
 node --test scripts/workflow.test.mjs
+node --test scripts/workflow.integration.test.mjs
 ```
 
 在 macOS 和 Linux 上将 `.\gradlew.bat` 改为 `./gradlew`。集成测试会在指定设备安装调试 APK，启动应用并验证 Kuikly 渲染的「我的衣柜」。运行前启动并解锁设备，将示例序列号替换为 `adb devices -l` 列出的实际值。将 Android SDK 的 `platform-tools` 加入 `PATH`，或设置 `ANDROID_HOME`。
@@ -59,11 +60,11 @@ try {
 
 创建需求 → 人工审核 → 制定计划 → 执行计划 → 单元测试 → 集成测试 → 审核代码 → 完成提交。
 
-从[开发流程与规格规范](docs/开发流程.md)开始。各 Agent 共用根目录的 [AGENTS.md](AGENTS.md)、[OpenSpec 配置](openspec/config.yaml)和[已生效规格](openspec/specs/)。本仓库目前在本地管理，远程地址建立后再配置 `origin`。
+从[开发流程与规格规范](docs/开发流程.md)开始。新增功能用 `feat/<变更ID>`，修复用 `fix/<变更ID>`，纯维护用 `chore/<变更ID>`。各 Agent 共用 [AGENTS.md](AGENTS.md)、[正式规格](openspec/specs/project-foundation/spec.md)与[项目记忆](docs/项目记忆/README.md)。当前交付落在本地 Git，可用 `git remote -v` 查看已配置的远程地址。
 
 - `shared/` 共享 Kuikly 页面与逻辑。
 - `androidApp/` Android 宿主与平台接入。
-- `openspec/changes/` 进行中的提案，`openspec/changes/archive/` 保存已归档的交付记录。
+- `openspec/changes/` 存放进行中的提案。完成后把原始 `proposal.md` 和审核、实施、决策、错误、测试和代码评审统一归档到 `openspec/changes/archive/` 并提交到 Git。
 - `openspec/schemas/wardrobe-workflow/` 项目流程和中文产物模板。
 
 [Kuikly 官方快速开始](https://github.com/Tencent-TDS/KuiklyUI/blob/main/docs/QuickStart/common.md) · [OpenSpec 官方文档](https://openspec.dev/docs/)

@@ -2,15 +2,19 @@ schema: wardrobe-workflow
 
 context: |
   本项目使用 Kotlin Multiplatform 和 Kuikly，首个宿主为 Android。
-  所有需求、设计、任务、测试记录和评审说明采用简体中文。
+  需求、设计、任务、实施、决策、错误、测试和评审均用简体中文记录。
   变更目录、能力目录和 OpenSpec 机器解析标题使用规定的英文格式。
   项目流程以根目录 AGENTS.md 和 docs/开发流程.md 为准。
   人工需求批准必须对应当前提案与规格，不得由 Agent 代为批准。
+  新功能使用 feat/<变更ID>，修复使用 fix/<变更ID>，纯维护使用 chore/<变更ID>。
+  Kotlin 接口及其每个成员须有独立的中文 KDoc。相关跨变更记录从 docs/项目记忆/README.md 查阅。
 
 operations:
   apply:
     guidance:
       - 必须先运行 node scripts/workflow.mjs approval <变更ID>，检查通过后再实施。
+      - 执行代码和文档任务，记录重要决策和错误，并逐条判断是否加入项目记忆。
+      - 运行 node scripts/workflow.mjs implementation <变更ID>，检查通过后再做单元测试。
   archive:
     guidance:
       - 必须先运行 node scripts/workflow.mjs release <变更ID> 和 openspec validate <变更ID> --strict，通过后归档。

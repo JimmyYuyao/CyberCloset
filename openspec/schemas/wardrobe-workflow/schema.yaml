@@ -1,5 +1,5 @@
 name: wardrobe-workflow
-version: 1
+version: 2
 description: 衣柜项目的需求审核、实施、测试与交付流程
 artifacts:
   - id: proposal
@@ -31,12 +31,27 @@ artifacts:
     description: 按执行顺序列出实施任务
     template: tasks.md
     requires: [design]
+  - id: implementation
+    generates: implementation.md
+    description: 实施完成后记录代码和文档改动及对应验收场景
+    template: implementation.md
+    requires: [tasks]
+  - id: decisions
+    generates: decisions.md
+    description: 重要技术决策及加入项目记忆的评估
+    template: decisions.md
+    requires: [tasks]
+  - id: errors
+    generates: errors.md
+    description: 错误的复现、调查、处理、复测和加入项目记忆的评估
+    template: errors.md
+    requires: [tasks]
   - id: unit-test
     generates: unit-test.md
     description: 单元测试的命令、环境和实际结果
     template: unit-test.md
-    instruction: 实施任务全部完成后执行单元测试，照实记录结果。通过后才能进入集成测试。
-    requires: [tasks]
+    instruction: 先运行 node scripts/workflow.mjs implementation <变更ID>。通过后执行单元测试并记录实际结果，再进入集成测试。
+    requires: [implementation, decisions, errors]
   - id: integration-test
     generates: integration-test.md
     description: 集成测试的命令、环境和实际结果
@@ -47,11 +62,11 @@ artifacts:
     generates: code-review.md
     description: 代码评审结论和问题处理记录
     template: code-review.md
-    instruction: 两类测试通过后审查最终差异与规格，修复阻塞问题并复测后再记录通过。
+    instruction: 两类测试通过后对照规格审查最终差异和每个接口及成员的中文 KDoc，记录证据。修复阻塞问题并复测后再记录通过。
     requires: [integration-test]
 apply:
   requires: [approval, design, tasks]
   tracks: tasks.md
   instruction: |
-    先检查当前需求指纹对应的人工审核记录。只实施已批准的范围，逐项勾选完成的实施任务。
-    实施后依次运行单元测试、集成测试和代码评审。通过提交门禁后运行 OpenSpec 严格验证、归档并提交。
+    核对当前分支以及需求指纹对应的人工审核记录。只实施已批准的范围，逐项勾选完成的代码、文档、决策与错误任务。
+    先完成实施产物并核验，再依次运行单元测试、集成测试和代码评审。放行后运行 OpenSpec 严格验证，保留原始提案并归档提交。
