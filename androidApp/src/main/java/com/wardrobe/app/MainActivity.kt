@@ -20,6 +20,7 @@ import com.tencent.kuikly.core.render.android.scheduler.KuiklyRenderCoreContextS
 import com.wardrobe.app.media.PhotoFiles
 import com.wardrobe.app.media.WardrobeCameraActivity
 import com.wardrobe.app.media.WardrobeImageAdapter
+import com.wardrobe.app.media.WardrobeFontAdapter
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
 import com.wardrobe.shared.WARDROBE_ROUTE
@@ -64,7 +65,7 @@ class MainActivity : ComponentActivity() {
         permissionResult?.complete(granted)
     }
 
-    /** 建立存储和页面会话，并把系统字号比例传到 Kuikly 布局。 */
+    /** 建立页面与资源适配器，将系统字号比例传到 Kuikly 布局。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val photos = PhotoFiles(applicationContext)
@@ -73,6 +74,9 @@ class MainActivity : ComponentActivity() {
         WardrobeRegistry.attach(session, backend)
         if (KuiklyRenderAdapterManager.krImageAdapter == null) {
             KuiklyRenderAdapterManager.krImageAdapter = WardrobeImageAdapter(applicationContext)
+        }
+        if (KuiklyRenderAdapterManager.krFontAdapter == null) {
+            KuiklyRenderAdapterManager.krFontAdapter = WardrobeFontAdapter(applicationContext)
         }
         wardrobeView = KuiklyBaseView(this, object : KuiklyRenderViewBaseDelegatorDelegate {
             override fun coreExecuteModeX() = KuiklyRenderCoreExecuteModeBase.JVM
@@ -199,6 +203,16 @@ class MainActivity : ComponentActivity() {
 
         override suspend fun storeTheme(id: String) = withContext(Dispatchers.IO) {
             if (!preferences.edit().putString("theme", id).commit()) throw WardrobeError("风格保存失败，请重试。")
+        }
+
+        /** 从外观偏好读取列数，旧安装默认为三列。 */
+        override suspend fun loadGridColumns(): Int = withContext(Dispatchers.IO) {
+            preferences.getInt("grid-columns", 3)
+        }
+
+        /** 在 IO 线程保存列数，失败时由共享页面提示重试。 */
+        override suspend fun storeGridColumns(columns: Int) = withContext(Dispatchers.IO) {
+            if (!preferences.edit().putInt("grid-columns", columns).commit()) throw WardrobeError("布局保存失败，请重试。")
         }
 
         override fun dispatchToPage(task: () -> Unit) = KuiklyRenderCoreContextScheduler.scheduleTask(0, task)

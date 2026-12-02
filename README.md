@@ -15,11 +15,11 @@ CyberCloset 是基于 Kuikly 和 Kotlin Multiplatform 的个人衣柜应用。An
 
 ## 开始使用
 
-1. 空衣柜请选择「添加第一件衣物」。录入后从照片网格浏览档案，继续录入可点底栏上方的「＋ 添加衣物」。名称和种类是必填项，其他字段可随时补录。
+1. 空衣柜请选择「添加第一件衣物」。录入后从照片网格浏览档案，继续录入可点底栏上方的「＋ 添加衣物」。常规手机默认三列，可在衣物件数旁切换两列。窄屏和放大系统文字时界面会临时减列。名称和种类是必填项，其他字段可随时补录。
 2. 点「添加照片」后选择 App 内拍照或系统相册。第一张默认为封面，每件最多五张。点草稿缩略图可设置封面或移除照片，识别出的颜色可手动调整。
 3. 在首页输入部分名称，或打开筛选面板组合种类、日期、总价和颜色。没有匹配项时可点「清除筛选」返回完整列表。尾款待补录的衣物没有可筛选总价。
 4. 在「分类」点种类名称即可改名或删除，点分组名称可新增该组的种类。删除仍有关联衣物的种类时先选接收种类。
-5. 在「设置 → 界面风格」使用同一张示例照片预览并应用主题。档案及照片保存在本机应用数据中，卸载时系统会移除这些数据。
+5. 在「设置 → 界面风格」使用同一组封面对照字形、纹样和标签，再应用喜欢的主题。档案及照片保存在本机应用数据中，卸载时系统会移除这些数据。
 
 ## 开发环境
 
@@ -53,6 +53,7 @@ adb devices -l
 node scripts/android-smoke.mjs emulator-5554
 node scripts/android-catalog-smoke.mjs emulator-5554
 node scripts/android-catalog-smoke.mjs emulator-5554 --categories-only
+node scripts/android-theme-smoke.mjs emulator-5554
 .\gradlew.bat :androidApp:connectedDebugAndroidTest
 node --test scripts/workflow.test.mjs
 node --test scripts/workflow.integration.test.mjs
@@ -63,6 +64,8 @@ node --test scripts/workflow.integration.test.mjs
 在带虚拟后置相机的专用模拟器上，可为第二个脚本追加 `--media`，验证应用内拍照和系统选图入口。脚本会给测试 App 授予相机权限。
 
 使用 `--categories-only` 验证单一分类标签、改名、删除确认及关联衣物迁移。脚本使用预置的「上装」和「衬衣」作为测试环境中的分组和迁移目标。
+
+主题实屏测试使用装有 20 件带照片的 QA 样衣的雷电 Android 9 测试实例，核对主题、两列与三列、窄屏和大字号。手动验收的照片来源和用法见[样衣说明](openspec/changes/archive/2026-12-02-wardrobe-theme-design/sample-photos.md)。
 
 当前目录 `F:\衣柜app` 含中文。若 Windows 上的 Gradle 单元测试进程报 `ClassNotFoundException`，可以映射空闲盘符后从根目录重跑。切换到映射盘符后先执行一次 `clean`，避免 KSP 的增量目录缓存混用两种路径。
 

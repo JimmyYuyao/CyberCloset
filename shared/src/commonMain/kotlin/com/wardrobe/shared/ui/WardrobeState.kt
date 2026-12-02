@@ -54,6 +54,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     var theme by pager.observable(WardrobeTheme.SIMPLE)
         private set
     var previewTheme by pager.observable(WardrobeTheme.SIMPLE)
+    /** 用户选择的目录列数，不受当前窗口宽度或系统字号影响。 */
+    var preferredColumns by pager.observable(WardrobeGrid.DEFAULT_COLUMNS)
+        private set
     var categories by pager.observable(emptyList<Category>())
         private set
     /** 当前管理种类的引用件数，空值表示还未读取。 */
@@ -95,11 +98,13 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         private set
     var homeOffset = 0f
 
+    /** 载入分类与外观偏好，首次查询保留现有筛选。 */
     fun start() = execute {
         try {
             categories = backend.categories()
             val persisted = backend.loadTheme()
             theme = WardrobeTheme.entries.firstOrNull { it.id == persisted } ?: WardrobeTheme.SIMPLE
+            preferredColumns = WardrobeGrid.preference(backend.loadGridColumns())
             refresh()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -125,6 +130,14 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         backend.storeTheme(previewTheme.id)
         theme = previewTheme
         go(Screen.SETTINGS)
+    }
+
+    /** 保存目录列数并更新布局，现有搜索结果和顺序继续使用。 */
+    fun setGridColumns(columns: Int) = execute(blocking = true) {
+        val next = WardrobeGrid.preference(columns)
+        if (next == preferredColumns) return@execute
+        backend.storeGridColumns(next)
+        preferredColumns = next
     }
 
     /** 切换底栏页面，分类列表使用已载入的分类树。 */

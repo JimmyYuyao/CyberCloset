@@ -116,6 +116,12 @@ interface WardrobeBackend {
     /** 保存主题标识。持久化失败时抛出可展示的错误。 */
     suspend fun storeTheme(id: String)
 
+    /** 读取上次选择的网格列数，首次使用时返回三列。 */
+    suspend fun loadGridColumns(): Int
+
+    /** 持久化两列或三列偏好，保存失败时抛出可展示的衣柜错误。 */
+    suspend fun storeGridColumns(columns: Int)
+
     /** 将页面状态更新排入 Kuikly 线程。调用可来自任意线程。 */
     fun dispatchToPage(task: () -> Unit)
 

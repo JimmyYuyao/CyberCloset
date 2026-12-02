@@ -2,6 +2,7 @@ package com.wardrobe.shared.ui
 
 import com.tencent.kuikly.core.base.Border
 import com.tencent.kuikly.core.base.BorderStyle
+import com.tencent.kuikly.core.base.BoxShadow
 import com.tencent.kuikly.core.base.Color
 import com.tencent.kuikly.core.base.ViewContainer
 import com.tencent.kuikly.core.directives.vfor
@@ -59,21 +60,33 @@ internal class WardrobeUi(
         content()
     }
 
-    /** 使用可换行的系统字号，必要时居中显示说明文字。 */
+    /** 按系统字号绘制文字。标题和数字使用主题字族，截短时读屏仍可取得原文。 */
     private fun ViewContainer<*, *>.label(
         value: () -> String,
-        size: Float = 16f,
+        size: Float? = 16f,
         bold: Boolean = false,
         muted: Boolean = false,
         centered: Boolean = false,
+        heading: Boolean = false,
+        number: Boolean = false,
+        limit: Int = 0,
     ) = Text {
         attr {
-            text(value())
-            accessibility(value())
-            fontSize(size * fontScale, false); useDpFontSizeDim()
-            lineHeight(size * fontScale * 1.45f)
+            val content = value()
+            val theme = state.theme
+            val sizeDp = (size ?: theme.titleSize) * fontScale
+            text(content)
+            accessibility(content)
+            fontSize(sizeDp, false); useDpFontSizeDim()
+            lineHeight(sizeDp * 1.42f)
+            if (heading) {
+                fontFamily(theme.titleFont(content))
+                letterSpacing(theme.titleTracking)
+            }
+            if (number) fontFamily(theme.numberFont)
+            if (limit > 0) { lines(limit); textOverFlowTail() }
             if (centered) textAlignCenter()
-            color(Color(if (muted) state.theme.muted else state.theme.text))
+            color(Color(if (muted) theme.muted else theme.text))
             if (bold) fontWeightBold()
         }
     }
@@ -84,7 +97,7 @@ internal class WardrobeUi(
         vfor({ ObservableList(items().toMutableList()) }) { item -> content(item) }
     }
 
-    /** 用行盒和内边距保证触控高度。图形按钮可传入独立的无障碍说明。 */
+    /** 按主题绘制按钮或种类标签，用行盒和内边距保证触控高度。 */
     private fun ViewContainer<*, *>.action(
         title: () -> String,
         primary: Boolean = false,
@@ -92,6 +105,7 @@ internal class WardrobeUi(
         appearance: WardrobeTheme? = null,
         fullWidth: Boolean = false,
         description: (() -> String)? = null,
+        tag: Boolean = false,
         action: () -> Unit,
     ) = View {
         val textSize = (if (primary) 16f else 14f) * fontScale
@@ -103,18 +117,41 @@ internal class WardrobeUi(
             flexDirectionColumn(); alignItemsCenter()
             minHeight(if (primary) 52f else 48f); minWidth(48f); maxWidth(viewport() - 32f)
             if (!fullWidth) { marginRight(8f); marginBottom(6f) }
-            paddingLeft(12f); paddingRight(12f); paddingTop(vertical); paddingBottom(vertical)
-            borderRadius(theme.radius)
-            backgroundColor(Color(if (filled) theme.accent else theme.card))
-            border(Border(1f, BorderStyle.SOLID, Color(if (filled) theme.accent else theme.edge)))
+            val inset = if (tag) 9f else 12f
+            paddingLeft(inset); paddingRight(inset); paddingTop(vertical); paddingBottom(vertical)
+            when {
+                tag && theme == WardrobeTheme.CUTE -> borderRadius(24f)
+                tag && theme == WardrobeTheme.EUROPE -> borderRadius(10f, 2f, 2f, 10f)
+                tag && theme == WardrobeTheme.GOTHIC -> borderRadius(16f, 16f, 2f, 2f)
+                else -> borderRadius(theme.radius)
+            }
+            val simpleTag = tag && theme == WardrobeTheme.SIMPLE && !filled
+            backgroundColor(Color(if (filled) theme.accent else if (simpleTag) theme.background else theme.card))
+            val lineStyle = if (theme == WardrobeTheme.CUTE && tag) BorderStyle.DASHED else BorderStyle.SOLID
+            val lineWidth = if (simpleTag) 0f else if (theme == WardrobeTheme.ANIME || tag && theme == WardrobeTheme.EUROPE) 2f else 1f
+            border(Border(lineWidth, lineStyle, Color(if (filled && theme != WardrobeTheme.CUTE) theme.accent else theme.edge)))
+            if (tag && theme == WardrobeTheme.ANIME) boxShadow(BoxShadow(1.5f, 1.5f, 0.8f, Color(theme.edge)))
             accessibility((description ?: title)())
         }
         Text {
             attr {
                 val theme = appearance ?: state.theme
-                text(title()); fontSize(textSize, false); useDpFontSizeDim(); lineHeight(textLine); fontWeightMedium()
+                val caption = title()
+                text(caption); fontSize(textSize, false); useDpFontSizeDim(); lineHeight(textLine); fontWeightMedium()
                 textAlignCenter()
+                if (tag && theme == WardrobeTheme.SIMPLE) textDecorationUnderLine()
+                if (tag && theme in listOf(WardrobeTheme.EUROPE, WardrobeTheme.ANIME, WardrobeTheme.GOTHIC)) {
+                    fontFamily(theme.titleFont(caption))
+                }
                 color(Color(if (primary || active()) 0xFFFFFFFF else theme.text))
+            }
+        }
+        if (tag) vif({ (appearance ?: state.theme) == WardrobeTheme.EUROPE }) {
+            View {
+                attr {
+                    absolutePosition(3f, 3f, 3f, 3f); borderRadius(7f, 1f, 1f, 7f)
+                    border(Border(1f, BorderStyle.SOLID, Color(if (active()) 0xFFE4BD7D else WardrobeTheme.EUROPE.edge)))
+                }
             }
         }
         event { click { action() } }
@@ -126,10 +163,11 @@ internal class WardrobeUi(
         value: () -> String,
         placeholder: String = "",
         showTitle: Boolean = true,
+        clear: (() -> Unit)? = null,
         change: (String) -> Unit,
     ) = View {
         val initial = value()
-        attr { flexDirectionColumn(); marginBottom(12f) }
+        attr { flexDirectionColumn(); if (showTitle) marginBottom(12f) }
         if (showTitle) label({ title }, 14f, bold = true)
         View {
             attr {
@@ -151,18 +189,40 @@ internal class WardrobeUi(
                 }
                 event { textDidChange { change(it.text) } }
             }
+            if (clear != null) vif({ value().isNotBlank() }) {
+                View {
+                    attr {
+                        size(48f, maxOf(48f, 30f * fontScale)); allCenter()
+                        accessibility("清除关键词")
+                    }
+                    label({ "×" }, 20f, muted = true)
+                    event { click { clear() } }
+                }
+            }
         }
     }
 
-    /** 页标题与操作在窄屏或大字下可自然换行。 */
+    /** 将主题图案铺在标题后方，正文与操作仍可在窄屏下自然换行。 */
     private fun ViewContainer<*, *>.header(title: () -> String, back: Boolean = true, extra: ViewContainer<*, *>.() -> Unit = {}) = View {
-        attr {
-            flexDirectionRow(); alignItemsCenter(); flexWrapWrap(); justifyContentSpaceBetween()
-            paddingLeft(16f); paddingRight(16f); paddingTop(12f); paddingBottom(8f)
+        attr { flexDirectionColumn(); backgroundColor(Color(state.theme.card)) }
+        ornament { state.theme }
+        View {
+            attr {
+                flexDirectionRow(); alignItemsCenter(); flexWrapWrap(); justifyContentSpaceBetween()
+                paddingLeft(16f); paddingRight(16f); paddingTop(10f); paddingBottom(8f); minHeight(66f)
+            }
+            if (back) action({ "‹ 返回" }, action = state::back)
+            label(title, if (back) 26f else null, heading = true)
+            extra()
         }
-        if (back) action({ "‹ 返回" }, action = state::back)
-        label(title, 25f, bold = true)
-        extra()
+        View { attr { height(1f); backgroundColor(Color(state.theme.edge)) } }
+    }
+
+    /** 图案作为标题或主题预览的装饰层，尺寸交由所在容器决定。 */
+    private fun ViewContainer<*, *>.ornament(theme: () -> WardrobeTheme) = Image {
+        attr {
+            absolutePosition(0f, 0f, 0f, 0f); src(theme().ornament); resizeStretch(); opacity(0.72f)
+        }
     }
 
     private fun ViewContainer<*, *>.scrolled(restoreHome: Boolean = false, content: ViewContainer<*, *>.() -> Unit) = Scroller {
@@ -201,7 +261,7 @@ internal class WardrobeUi(
             }
             View {
                 attr {
-                    width(52f); height(29f); allCenter(); borderRadius(16f)
+                    width(52f); height(29f); allCenter(); borderRadius(state.theme.radius)
                     backgroundColor(Color(if (state.screen == tab) state.theme.accent else state.theme.card))
                 }
                 icon(symbol, 20f) { if (state.screen == tab) 0xFFFFFFFF else state.theme.muted }
@@ -237,26 +297,33 @@ internal class WardrobeUi(
     private fun ViewContainer<*, *>.home() {
         header({ "我的衣柜" }, back = false)
         scrolled(restoreHome = true) {
-            each({ listOf(state.searchReset) }) { _ ->
-                input("搜索名称", { state.filter.keyword }, "搜索衣物名称", showTitle = false) { state.keyword(it) }
-            }
-            row {
-                action({ "筛选${if (state.filter.activeFacets > 0) " ${state.filter.activeFacets}" else ""}" }) { state.filterPage() }
-                action({ state.filter.sort.label + " ▾" }) { state.nextSort() }
-                vif({ state.filter.keyword.isNotBlank() }) { action({ "清除关键词" }) { state.clearKeyword() } }
+            space(8f)
+            View {
+                attr { flexDirectionRow(); alignItemsCenter(); marginBottom(8f) }
+                View {
+                    attr { flex(1f); marginRight(8f) }
+                    each({ listOf(state.searchReset) }) { _ ->
+                        input("搜索名称", { state.filter.keyword }, "搜索衣物名称", showTitle = false, clear = state::clearKeyword) {
+                            state.keyword(it)
+                        }
+                    }
+                }
+                action({ "筛选${if (state.filter.activeFacets > 0) " ${state.filter.activeFacets}" else ""}" }, fullWidth = true) {
+                    state.filterPage()
+                }
             }
             row {
                 each({ state.filter.categories.toList() }) { id ->
-                    action({ state.categoryPath(id) + " ×" }) { state.updateFilter(state.filter.copy(categories = state.filter.categories - id)) }
+                    action({ state.categoryPath(id) + " ×" }, tag = true) { state.updateFilter(state.filter.copy(categories = state.filter.categories - id)) }
                 }
                 each({ state.filter.colors.toList() }) { color ->
-                    action({ color.label + " ×" }) { state.updateFilter(state.filter.copy(colors = state.filter.colors - color)) }
+                    action({ color.label + " ×" }, tag = true) { state.updateFilter(state.filter.copy(colors = state.filter.colors - color)) }
                 }
                 vif({ state.filter.dateFrom != null || state.filter.dateTo != null }) {
-                    action({ "购入日期 ×" }) { state.updateFilter(state.filter.copy(dateFrom = null, dateTo = null)) }
+                    action({ "购入日期 ×" }, tag = true) { state.updateFilter(state.filter.copy(dateFrom = null, dateTo = null)) }
                 }
                 vif({ state.filter.priceFrom != null || state.filter.priceTo != null }) {
-                    action({ "价格 ×" }) { state.updateFilter(state.filter.copy(priceFrom = null, priceTo = null)) }
+                    action({ "价格 ×" }, tag = true) { state.updateFilter(state.filter.copy(priceFrom = null, priceTo = null)) }
                 }
             }
             error()
@@ -279,17 +346,17 @@ internal class WardrobeUi(
                 action({ "清除筛选" }) { state.clearSearch() }
             }
             vif({ state.garments.isNotEmpty() }) {
-                space(8f)
-                label({ "${state.resultCount} 件衣物" }, 14f, muted = true)
-                space(10f)
-                val columns = if (viewport() < 345f || fontScale >= 1.3f) 1 else if (viewport() > 650f) 3 else 2
-                val cardWidth = (viewport() - 32f - 12f * (columns - 1)) / columns
-                each({ state.garments.chunked(columns) }) { items ->
+                layoutControls()
+                each({
+                    val columns = WardrobeGrid.columns(viewport(), fontScale, state.preferredColumns)
+                    val width = WardrobeGrid.cardWidth(viewport(), columns)
+                    state.garments.chunked(columns).map { Triple(it, width, columns == 3) }
+                }) { (items, width, compact) ->
                     View {
                         attr { flexDirectionRow(); alignItemsStretch(); marginBottom(12f) }
                         for ((index, item) in items.withIndex()) {
-                            if (index > 0) View { attr { width(12f) } }
-                            garmentCard(item, cardWidth)
+                            if (index > 0) View { attr { width(WardrobeGrid.GUTTER) } }
+                            garmentCard(item, width, compact)
                         }
                     }
                 }
@@ -299,6 +366,20 @@ internal class WardrobeUi(
             }
         }
         vif({ !firstUse() && (!state.loading || state.garments.isNotEmpty()) }) { footer({ "＋ 添加衣物" }) { state.editor() } }
+    }
+
+    /** 同时显示当前结果数量和用户的列数选择，空间不足时说明实际列数。 */
+    private fun ViewContainer<*, *>.layoutControls() = View {
+        attr { flexDirectionRow(); flexWrapWrap(); alignItemsCenter(); justifyContentSpaceBetween() }
+        label({ "${state.resultCount} 件衣物" }, 14f, muted = true)
+        row {
+            action({ state.filter.sort.label + " ▾" }) { state.nextSort() }
+            action({ "两列" }, active = { state.preferredColumns == 2 }, tag = true) { state.setGridColumns(2) }
+            action({ "三列" }, active = { state.preferredColumns == 3 }, tag = true) { state.setGridColumns(3) }
+        }
+        vif({ WardrobeGrid.columns(viewport(), fontScale, state.preferredColumns) != state.preferredColumns }) {
+            label({ "已适配为 ${WardrobeGrid.columns(viewport(), fontScale, state.preferredColumns)} 列" }, 12f, muted = true)
+        }
     }
 
     /** 内置图片作为装饰，首次录入入口不依赖图片的加载结果。 */
@@ -327,26 +408,51 @@ internal class WardrobeUi(
         }
     }
 
-    /** 为实际档案显示封面和基础信息，点击进入对应存储记录。 */
-    private fun ViewContainer<*, *>.garmentCard(item: Garment, width: Float) = View {
+    /** 紧凑卡片保留名称、种类和价格。打开后可查看完整档案及照片。 */
+    private fun ViewContainer<*, *>.garmentCard(item: Garment, width: Float, compact: Boolean) = View {
         attr {
+            val theme = state.theme
             width(width); flexDirectionColumn(); overflow(true)
-            borderRadius(state.theme.radius); backgroundColor(Color(state.theme.card))
-            border(Border(if (state.theme in listOf(WardrobeTheme.EUROPE, WardrobeTheme.ANIME)) 2f else 1f, BorderStyle.SOLID, Color(state.theme.edge)))
+            borderRadius(theme.radius)
+            backgroundColor(Color(if (theme == WardrobeTheme.SIMPLE) theme.background else theme.card))
+            when (theme) {
+                WardrobeTheme.SIMPLE -> border(Border(0f, BorderStyle.SOLID, Color(theme.edge)))
+                WardrobeTheme.CUTE -> border(Border(1f, BorderStyle.DASHED, Color(theme.edge)))
+                WardrobeTheme.EUROPE -> {
+                    border(Border(1f, BorderStyle.SOLID, Color(theme.edge)))
+                    padding(3f)
+                }
+                WardrobeTheme.ANIME -> border(Border(2f, BorderStyle.SOLID, Color(theme.edge)))
+                WardrobeTheme.GOTHIC -> border(Border(1f, BorderStyle.SOLID, Color(theme.edge)))
+            }
         }
-        photo({ item.photos.firstOrNull() }, (width * 1.25f).coerceAtMost(380f), true, { "${item.name}的封面" })
+        photo({ item.photos.firstOrNull() }, (width * 1.25f).coerceAtMost(380f), true, { "${item.name}的封面" }, styledCover = true)
         View {
-            attr { flexDirectionColumn(); padding(10f) }
-            label({ item.name }, 16f, bold = true)
-            label({ state.categoryPath(item.categoryId) + (item.rating?.let { " · ${it}星" } ?: "") }, 14f, muted = true)
-            space(4f)
-            label({ item.price.total?.let(::moneyLabel) ?: if (item.price.mode == PriceMode.SPLIT) "总价待补录" else "价格未记录" }, 14f, bold = true)
+            attr { flexDirectionColumn(); padding(if (compact) 6f else 10f) }
+            label({ item.name }, if (compact) 14f else 16f, bold = true, limit = if (compact) 2 else 0)
+            label({
+                if (compact) state.categories.find { it.id == item.categoryId }?.name ?: "未分类"
+                else state.categoryPath(item.categoryId) + (item.rating?.let { " · ${it}星" } ?: "")
+            }, if (compact) 12f else 14f, muted = true, limit = if (compact) 1 else 0)
+            space(3f)
+            label({
+                item.price.total?.let(::moneyLabel) ?: if (item.price.mode == PriceMode.SPLIT) "总价待补录" else "价格未记录"
+            }, if (compact) 13f else 14f, bold = true, number = item.price.total != null)
+        }
+        vif({ state.theme == WardrobeTheme.SIMPLE }) {
+            View { attr { height(1f); backgroundColor(Color(state.theme.edge)) } }
         }
         event { click { state.detail(item.id) } }
     }
 
-    /** 显示衣物原图或缩略图，保留同尺寸的无图占位。 */
-    private fun ViewContainer<*, *>.photo(get: () -> GarmentPhoto?, size: Float, thumb: Boolean, alt: () -> String) = View {
+    /** 显示原图或缩略图。目录边饰独立于照片，打开详情时使用原始构图。 */
+    private fun ViewContainer<*, *>.photo(
+        get: () -> GarmentPhoto?,
+        size: Float,
+        thumb: Boolean,
+        alt: () -> String,
+        styledCover: Boolean = false,
+    ) = View {
         attr { height(size); backgroundColor(Color(state.theme.background)); borderRadius(state.theme.radius); justifyContentCenter(); alignItemsCenter() }
         column {
             attr { alignItemsCenter() }
@@ -361,7 +467,20 @@ internal class WardrobeUi(
                     val image = get()
                     if (image != null) src(state.url(image, thumb))
                     accessibility(alt()); borderRadius(state.theme.radius)
+                    if (styledCover && state.theme == WardrobeTheme.EUROPE) {
+                        border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge)))
+                    }
                     if (thumb) resizeCover() else resizeContain()
+                }
+            }
+        }
+        if (styledCover) {
+            vif({ state.theme == WardrobeTheme.GOTHIC && get() != null }) {
+                Image {
+                    attr {
+                        absolutePosition(top = 0f, left = 0f, right = 0f); height(size * 0.48f)
+                        src("wardrobe://gothic-arch"); resizeStretch()
+                    }
                 }
             }
         }
@@ -381,11 +500,11 @@ internal class WardrobeUi(
                 for (index in item.photos.indices) action({ "照片 ${index + 1}" }, active = { state.pictureIndex == index }) { state.pictureIndex = index }
             }
             space()
-            label({ item.name }, 28f, bold = true)
+            label({ item.name }, 28f, heading = true)
             label({ state.categoryPath(item.categoryId) }, muted = true)
             space(16f)
             panel {
-                label({ "购入记录" }, 18f, bold = true)
+                label({ "购入记录" }, 18f, heading = true)
                 space(8f)
                 field("购入日期", item.purchasedOn ?: "未记录")
                 field("价格", item.price.description())
@@ -405,7 +524,12 @@ internal class WardrobeUi(
         attr {
             flexDirectionColumn(); padding(14f); marginBottom(14f); borderRadius(state.theme.radius)
             backgroundColor(Color(state.theme.card))
-            border(Border(if (state.theme in listOf(WardrobeTheme.EUROPE, WardrobeTheme.ANIME)) 2f else 1f, BorderStyle.SOLID, Color(state.theme.edge)))
+            val theme = state.theme
+            border(Border(
+                if (theme == WardrobeTheme.ANIME) 2f else 1f,
+                if (theme == WardrobeTheme.CUTE) BorderStyle.DASHED else BorderStyle.SOLID,
+                Color(theme.edge),
+            ))
         }
         content()
     }
@@ -498,10 +622,10 @@ internal class WardrobeUi(
         scrolled {
             each({ state.categories.filter { it.parentId == null } }) { parent ->
                 column {
-                    label({ parent.name }, 18f, bold = true)
+                    label({ parent.name }, 18f, heading = true)
                     row {
                         each({ state.categories.filter { it.parentId == parent.id } }) { child ->
-                            action({ child.name }, active = { state.draft?.garment?.categoryId == child.id }) { state.selectCategory(child.id) }
+                            action({ child.name }, active = { state.draft?.garment?.categoryId == child.id }, tag = true) { state.selectCategory(child.id) }
                         }
                         action({ "新增${parent.name}种类" }) { state.categoryEditor(parent = parent.id, fromEditor = true) }
                     }
@@ -523,7 +647,7 @@ internal class WardrobeUi(
                     vif({ parent.id !in state.collapsedGroups }) {
                         row {
                             each({ state.categories.filter { it.parentId == parent.id } }) { child ->
-                                action({ child.name }) { state.categoryEditor(child) }
+                                action({ child.name }, tag = true) { state.categoryEditor(child) }
                             }
                         }
                         vif({ state.categories.none { it.parentId == parent.id } }) {
@@ -543,7 +667,7 @@ internal class WardrobeUi(
                 flex(1f); minHeight(48f); paddingTop(12f); paddingBottom(12f); paddingRight(8f)
                 accessibility(parent.name)
             }
-            label({ parent.name }, 18f, bold = true)
+            label({ parent.name }, 20f, heading = true)
             event { click { state.categoryEditor(parent) } }
         }
         action(
@@ -607,9 +731,9 @@ internal class WardrobeUi(
                 each({ state.categories.filter { it.parentId == null } }) { parent ->
                     column {
                         row {
-                            action({ parent.name }, active = { parent.id in state.filterDraft.categoryIds }) { state.toggleFilterCategory(parent) }
+                            action({ parent.name }, active = { parent.id in state.filterDraft.categoryIds }, tag = true) { state.toggleFilterCategory(parent) }
                             each({ state.categories.filter { it.parentId == parent.id } }) { child ->
-                                action({ child.name }, active = { child.id in state.filterDraft.categoryIds || parent.id in state.filterDraft.categoryIds }) {
+                                action({ child.name }, active = { child.id in state.filterDraft.categoryIds || parent.id in state.filterDraft.categoryIds }, tag = true) {
                                     state.toggleFilterCategory(child)
                                 }
                             }
@@ -677,37 +801,81 @@ internal class WardrobeUi(
         }
     }
 
-    /** 五套主题使用同一张内置照片及文字预览。 */
+    /** 同一组照片随候选主题切换，明确应用后才保存全局主题。 */
     private fun ViewContainer<*, *>.themes() {
         header({ "界面风格" })
         scrolled {
+            space(8f)
             error()
-            for (theme in WardrobeTheme.entries) View {
-                attr {
-                    padding(14f); marginBottom(10f); borderRadius(theme.radius)
-                    backgroundColor(Color(theme.background))
-                    border(Border(if (state.previewTheme == theme) 3f else 1f, BorderStyle.SOLID, Color(theme.edge)))
+            row {
+                for (theme in WardrobeTheme.entries) {
+                    action(
+                        { theme.title + if (state.previewTheme == theme) " · 已选" else "" },
+                        active = { state.previewTheme == theme },
+                        appearance = theme,
+                        tag = true,
+                    ) { state.previewTheme = theme }
                 }
-                row {
-                    Image {
-                        attr { size(68f, 78f); marginRight(12f); borderRadius(theme.radius); src("wardrobe://sample"); resizeCover() }
-                    }
-                    View {
-                        attr { flexDirectionColumn(); flex(1f) }
-                        Text {
-                            attr {
-                                text(theme.description); fontSize(14f * fontScale, false); useDpFontSizeDim()
-                                lineHeight(21f * fontScale); color(Color(theme.muted))
-                            }
-                        }
-                        space(5f)
-                        action({ theme.title + if (state.previewTheme == theme) " · 已选" else "" }, active = { state.previewTheme == theme }, appearance = theme) { state.previewTheme = theme }
-                    }
-                }
-                event { click { state.previewTheme = theme } }
             }
+            space(8f)
+            each({ listOf(state.previewTheme) }) { theme -> themePreview(theme) }
         }
         footer({ "应用风格" }) { state.applyTheme() }
+    }
+
+    /** 展示候选主题的字形和纹样，使用同一组可用封面或独立内置样图。 */
+    private fun ViewContainer<*, *>.themePreview(theme: WardrobeTheme) = View {
+        attr {
+            flexDirectionColumn(); overflow(true); borderRadius(theme.radius)
+            backgroundColor(Color(theme.background)); border(Border(1f, BorderStyle.SOLID, Color(theme.edge)))
+        }
+        View {
+            attr { padding(14f); flexDirectionColumn() }
+            ornament { theme }
+            Text {
+                attr {
+                    text(theme.title); fontFamily(theme.titleFont(theme.title)); letterSpacing(theme.titleTracking)
+                    fontSize(theme.titleSize * fontScale, false); useDpFontSizeDim()
+                    lineHeight(theme.titleSize * fontScale * 1.4f); color(Color(theme.text))
+                }
+            }
+        }
+        View {
+            attr { padding(10f); flexDirectionRow(); alignItemsStretch() }
+            val items = state.garments.filter { it.photos.isNotEmpty() }.take(3)
+            if (items.isEmpty()) Image {
+                attr {
+                    size(108f, 125f); borderRadius(theme.radius)
+                    src("wardrobe://sample"); resizeCover()
+                }
+            }
+            for (item in items) {
+                View {
+                    attr {
+                        flex(1f); height(122f); marginRight(5f); overflow(true)
+                        borderRadius(theme.radius); border(Border(1f, BorderStyle.SOLID, Color(theme.edge)))
+                    }
+                    Image {
+                        attr {
+                            absolutePosition(0f, 0f, 0f, 0f); src(state.url(item.photos.first(), true))
+                            resizeCover(); accessibility(item.name)
+                        }
+                    }
+                    if (theme == WardrobeTheme.GOTHIC) Image {
+                        attr {
+                            absolutePosition(top = 0f, left = 0f, right = 0f); height(52f)
+                            src("wardrobe://gothic-arch"); resizeStretch()
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            attr {
+                text(theme.description); margin(10f); fontSize(14f * fontScale, false); useDpFontSizeDim()
+                lineHeight(21f * fontScale); color(Color(theme.muted))
+            }
+        }
     }
 
     /** 预览照片，可从草稿入口对当前照片进行移除或设封面。 */
