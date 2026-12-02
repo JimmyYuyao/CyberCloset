@@ -162,11 +162,100 @@ async function verifyCatalog() {
   console.log('冷启动恢复档案与主题、取消删除和确认删除通过。')
 }
 
+async function addTopCategory(title) {
+  await tap('上装')
+  await find('管理分组')
+  await tap('＋ 新增种类')
+  await find('新增种类')
+  await tap('分类名称')
+  run('shell', 'input', 'text', title)
+  await find(title)
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await tap('保存分类')
+  await find(title)
+}
+
+async function verifyCategories() {
+  const original = `QA${name.slice(-7)}`
+  const renamed = `${original}Edit`
+  const empty = `${original}Empty`
+
+  await tap('分类')
+  await tap('收起上装')
+  await find('展开上装')
+  assert.equal((await nodes()).some(node => match(node, '衬衣')), false)
+  await tap('展开上装')
+  await addTopCategory(original)
+  const list = await nodes()
+  assert.equal(list.filter(node => match(node, original) && node.includes('clickable="true"')).length, 1)
+  assert.equal(list.some(node => match(node, `改名 ${original}`) || match(node, `删除 ${original}`)), false)
+
+  await tap(original)
+  await find('所属分组 · 上装')
+  await find('0 件衣物')
+  await tap('‹ 返回')
+  await tap('衣柜')
+  await tap(['添加第一件衣物', '＋ 添加衣物'])
+  await tap('衣物名称 *')
+  run('shell', 'input', 'text', name)
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await tap('种类 · 请选择种类')
+  await tap(original)
+  await tap('保存衣物')
+  await find(name)
+
+  await tap('分类')
+  await tap(original)
+  await find('1 件衣物')
+  await tap('分类名称')
+  run('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
+  run('shell', 'input', 'text', 'Edit')
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await tap('保存分类')
+  await find(renamed)
+  assert.equal((await nodes()).some(node => match(node, original)), false)
+  await tap(renamed)
+  await find('1 件衣物')
+  await tap('删除种类')
+  await find('迁移衣物')
+  await tap('‹ 返回')
+  await find('管理种类')
+  await find('1 件衣物')
+  await tap('删除种类')
+  await tap('上装 / 衬衣')
+  await tap('迁移并删除分类')
+  await find('上装')
+  assert.equal((await nodes()).some(node => match(node, renamed)), false)
+  await tap('衣柜')
+  await tap(name)
+  await find('上装 / 衬衣')
+  await tap('更多')
+  await tap('删除衣物')
+  await tap('确认删除')
+  await find('我的衣柜')
+
+  await tap('分类')
+  await addTopCategory(empty)
+  await tap(empty)
+  await tap('删除种类')
+  await tap('取消')
+  await find('管理种类')
+  await tap('删除种类')
+  await tap('确认删除分类')
+  await find('上装')
+  assert.equal((await nodes()).some(node => match(node, empty)), false)
+  console.log('单标签、分组折叠、改名保留关联、取消和确认删除、迁移衣物均通过。')
+}
+
 try {
   assert.ok(serial?.startsWith('emulator-'), '请显式传入测试模拟器序列号。本测试会创建并删除自己的样例档案。')
   launch()
-  if (!process.argv.includes('--media-only')) await verifyCatalog()
-  if (process.argv.includes('--media') || process.argv.includes('--media-only')) await verifyMedia()
+  if (process.argv.includes('--categories-only')) {
+    await verifyCategories()
+  } else {
+    if (!process.argv.includes('--media-only')) await verifyCatalog()
+    if (process.argv.includes('--media') || process.argv.includes('--media-only')) await verifyMedia()
+  }
 } catch (error) {
   console.error(`衣柜界面测试失败。${error.message}`)
   process.exitCode = 1

@@ -34,6 +34,7 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.EDIT }) { editor() }
             vif({ state.screen == Screen.PICK_CATEGORY }) { pickCategory() }
             vif({ state.screen == Screen.CATEGORIES }) { categories() }
+            vif({ state.screen == Screen.NEW_CATEGORY }) { categoryEditor() }
             vif({ state.screen == Screen.EDIT_CATEGORY }) { categoryEditor() }
             vif({ state.screen == Screen.MOVE_CATEGORY }) { moveCategory() }
             vif({ state.screen == Screen.FILTER }) { filters() }
@@ -83,13 +84,14 @@ internal class WardrobeUi(
         vfor({ ObservableList(items().toMutableList()) }) { item -> content(item) }
     }
 
-    /** 让文字行盒及对称内边距共同决定按钮高度，保留最小触控范围。 */
+    /** 用行盒和内边距保证触控高度。图形按钮可传入独立的无障碍说明。 */
     private fun ViewContainer<*, *>.action(
         title: () -> String,
         primary: Boolean = false,
         active: () -> Boolean = { false },
         appearance: WardrobeTheme? = null,
         fullWidth: Boolean = false,
+        description: (() -> String)? = null,
         action: () -> Unit,
     ) = View {
         val textSize = (if (primary) 16f else 14f) * fontScale
@@ -105,7 +107,7 @@ internal class WardrobeUi(
             borderRadius(theme.radius)
             backgroundColor(Color(if (filled) theme.accent else theme.card))
             border(Border(1f, BorderStyle.SOLID, Color(if (filled) theme.accent else theme.edge)))
-            accessibility(title())
+            accessibility((description ?: title)())
         }
         Text {
             attr {
@@ -510,41 +512,67 @@ internal class WardrobeUi(
         }
     }
 
-    /** 分组可收起，分类浏览、改名和删除沿用既有操作。 */
+    /** 按分组显示单一名称标签，选择标签后打开相应种类的管理页。 */
     private fun ViewContainer<*, *>.categories() {
         header({ "分类" }, back = false) { action({ "＋ 新增分组" }, primary = true) { state.categoryEditor() } }
         scrolled {
             error()
             each({ state.categories.filter { it.parentId == null } }) { parent ->
                 panel {
-                    row {
-                        action({ "${parent.name} · ${state.categoryCounts[parent.id] ?: 0} 件 ${if (parent.id in state.collapsedGroups) "▸" else "▾"}" }) { state.changeGroup(parent.id) }
-                        action({ "改名 ${parent.name}" }) { state.categoryEditor(parent) }
-                        action({ "删除 ${parent.name}" }) { state.requestDeleteCategory(parent) }
-                    }
+                    categoryGroupHeader(parent)
                     vif({ parent.id !in state.collapsedGroups }) {
-                        each({ state.categories.filter { it.parentId == parent.id } }) { child ->
-                            row {
-                                action({ "${child.name} · ${state.categoryCounts[child.id] ?: 0} 件" }) { state.showCategory(child) }
-                                action({ "改名 ${child.name}" }) { state.categoryEditor(child) }
-                                action({ "删除 ${child.name}" }) { state.requestDeleteCategory(child) }
+                        row {
+                            each({ state.categories.filter { it.parentId == parent.id } }) { child ->
+                                action({ child.name }) { state.categoryEditor(child) }
                             }
                         }
-                        action({ "＋ 新增${parent.name}种类" }) { state.categoryEditor(parent = parent.id) }
+                        vif({ state.categories.none { it.parentId == parent.id } }) {
+                            label({ "暂无种类" }, 14f, muted = true)
+                        }
                     }
                 }
             }
         }
     }
 
+    /** 分组标题用于管理分组，旁边的箭头只控制此组标签的展开状态。 */
+    private fun ViewContainer<*, *>.categoryGroupHeader(parent: Category) = View {
+        attr { flexDirectionRow(); alignItemsCenter() }
+        View {
+            attr {
+                flex(1f); minHeight(48f); paddingTop(12f); paddingBottom(12f); paddingRight(8f)
+                accessibility(parent.name)
+            }
+            label({ parent.name }, 18f, bold = true)
+            event { click { state.categoryEditor(parent) } }
+        }
+        action(
+            { if (parent.id in state.collapsedGroups) "▸" else "▾" },
+            description = { (if (parent.id in state.collapsedGroups) "展开" else "收起") + parent.name },
+        ) { state.changeGroup(parent.id) }
+    }
+
+    /** 管理已有分类或新建分类。录入入口继续使用新增种类并返回原草稿。 */
     private fun ViewContainer<*, *>.categoryEditor() {
-        header({ if (state.categoryDraft.id == null) "新增分类" else "修改分类" })
+        val editing = state.categoryDraft.id != null
+        val group = state.categoryDraft.parentId == null
+        val type = if (group) "分组" else "种类"
+        header({ if (editing) "管理$type" else "新增$type" })
         scrolled {
             error()
-            label({ state.categoryDraft.parentId?.let(state::categoryPath) ?: "一级分组" }, muted = true)
-            space(8f)
-            input("分类名称", { state.categoryDraft.name }) { state.categoryDraft = state.categoryDraft.copy(name = it) }
-            action({ "保存分类" }, primary = true) { state.saveCategory() }
+            panel {
+                label({ state.categoryDraft.parentId?.let { "所属分组 · ${state.categoryPath(it)}" } ?: "一级分组" }, 14f, muted = true)
+                if (editing && !group) {
+                    label({ state.managedCategoryCount?.let { "$it 件衣物" } ?: "衣物件数 · 待读取" }, 14f, muted = true)
+                }
+                space(8f)
+                input("分类名称", { state.categoryDraft.name }) { state.categoryDraft = state.categoryDraft.copy(name = it) }
+                action({ "保存分类" }, primary = true, fullWidth = true) { state.saveCategory() }
+            }
+            if (editing) row {
+                if (group) action({ "＋ 新增种类" }) { state.categoryEditor(parent = state.categoryDraft.id) }
+                action({ "删除$type" }, action = state::requestDeleteCategory)
+            }
         }
     }
 

@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
 
-internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO }
+internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO }
 
 internal data class GarmentDraft(
     val garment: Garment,
@@ -56,7 +56,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     var previewTheme by pager.observable(WardrobeTheme.SIMPLE)
     var categories by pager.observable(emptyList<Category>())
         private set
-    var categoryCounts by pager.observable(emptyMap<Long, Int>())
+    /** 当前管理种类的引用件数，空值表示还未读取。 */
+    var managedCategoryCount by pager.observable<Int?>(null)
         private set
     var collapsedGroups by pager.observable(emptySet<Long>())
         private set
@@ -126,10 +127,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         go(Screen.SETTINGS)
     }
 
-    fun tab(target: Screen) {
-        go(target)
-        if (target == Screen.CATEGORIES) refreshCounts()
-    }
+    /** 切换底栏页面，分类列表使用已载入的分类树。 */
+    fun tab(target: Screen) = go(target)
 
     fun keyword(value: String) {
         if (filter.keyword == value) return
@@ -195,11 +194,6 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         filter = value
         homeOffset = 0f
         refresh()
-    }
-
-    fun showCategory(category: Category) {
-        updateFilter(CatalogFilter(categories = setOf(category.id)))
-        go(Screen.HOME)
     }
 
     fun changeGroup(id: Long) {
@@ -353,21 +347,32 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         }
     }
 
+    /** 打开分类草稿。已有种类按需读取件数，录入来源在保存后选中新项。 */
     fun categoryEditor(value: Category? = null, parent: Long? = value?.parentId, fromEditor: Boolean = false) {
         categoryDraft = CategoryDraft(value?.id, parent, value?.name.orEmpty(), fromEditor)
-        go(Screen.EDIT_CATEGORY)
+        managedCategoryCount = null
+        go(if (value == null) Screen.NEW_CATEGORY else Screen.EDIT_CATEGORY)
+        if (value?.parentId != null) execute {
+            val count = backend.categoryCount(value.id)
+            if (screen == Screen.EDIT_CATEGORY && categoryDraft.id == value.id) managedCategoryCount = count
+        }
     }
 
+    /** 保存分类身份和名称，新增种类会展开其分组或回填到衣物草稿。 */
     fun saveCategory() = execute(blocking = true) {
         val value = categoryDraft
         val id = backend.saveCategory(value.id, value.parentId, value.name)
         categories = backend.categories()
-        if (value.fromEditor) selectCategory(id) else { go(Screen.CATEGORIES); refreshCounts() }
+        if (value.id == null && value.parentId != null) collapsedGroups -= value.parentId
+        if (value.fromEditor) selectCategory(id) else go(Screen.CATEGORIES)
     }
 
-    fun requestDeleteCategory(category: Category) {
-        if (categories.any { it.parentId == category.id }) { error = "请先处理此分组下的二级种类。"; return }
-        val count = categoryCounts[category.id] ?: 0
+    /** 按当前分类 ID 核查子类和实际引用，再选择删除确认或迁移入口。 */
+    fun requestDeleteCategory() = execute(blocking = true) {
+        val category = categories.find { it.id == categoryDraft.id } ?: return@execute
+        if (categories.any { it.parentId == category.id }) throw WardrobeError("请先处理此分组下的二级种类。")
+        val count = backend.categoryCount(category.id)
+        managedCategoryCount = count
         if (count > 0) {
             moving = category
             replacementId = null
@@ -377,18 +382,16 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         }
     }
 
+    /** 委托存储原子迁移和删除，成功后刷新分类及衣柜。 */
     fun deleteCategory(category: Category, replacement: Long?) = execute(blocking = true) {
         backend.deleteCategory(category.id, replacement)
         categories = backend.categories()
+        moving = null
+        replacementId = null
+        collapsedGroups -= category.id
         filter = filter.copy(categories = filter.categories - category.id)
         go(Screen.CATEGORIES)
-        refreshCounts()
         refresh()
-    }
-
-    private fun refreshCounts() = execute {
-        categories = backend.categories()
-        categoryCounts = categories.associate { it.id to backend.categoryCount(it.id) }
     }
 
     /** 切换页面前关闭仅在当前详情页有效的操作菜单。 */
@@ -407,8 +410,19 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             Screen.THEMES -> go(Screen.SETTINGS)
             Screen.PHOTO -> go(returnFromPhoto)
             Screen.PICK_CATEGORY, Screen.COLORS -> go(Screen.EDIT)
-            Screen.EDIT_CATEGORY -> go(if (categoryDraft.fromEditor) Screen.PICK_CATEGORY else Screen.CATEGORIES)
-            Screen.MOVE_CATEGORY -> go(Screen.CATEGORIES)
+            Screen.NEW_CATEGORY, Screen.EDIT_CATEGORY -> {
+                val parent = categories.find { it.id == categoryDraft.parentId }
+                when {
+                    categoryDraft.fromEditor -> go(Screen.PICK_CATEGORY)
+                    categoryDraft.id == null && parent != null -> categoryEditor(parent)
+                    else -> go(Screen.CATEGORIES)
+                }
+            }
+            Screen.MOVE_CATEGORY -> {
+                moving = null
+                replacementId = null
+                go(Screen.EDIT_CATEGORY)
+            }
             Screen.EDIT -> if (draft == originalDraft) discard() else {
                 confirmation = Confirmation("放弃更改？", "尚未保存的衣物修改和新照片将被放弃。", "放弃更改") { discard() }
             }

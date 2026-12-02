@@ -18,7 +18,7 @@ CyberCloset 是基于 Kuikly 和 Kotlin Multiplatform 的个人衣柜应用。An
 1. 空衣柜请选择「添加第一件衣物」。录入后从照片网格浏览档案，继续录入可点底栏上方的「＋ 添加衣物」。名称和种类是必填项，其他字段可随时补录。
 2. 点「添加照片」后选择 App 内拍照或系统相册。第一张默认为封面，每件最多五张。点草稿缩略图可设置封面或移除照片，识别出的颜色可手动调整。
 3. 在首页输入部分名称，或打开筛选面板组合种类、日期、总价和颜色。没有匹配项时可点「清除筛选」返回完整列表。尾款待补录的衣物没有可筛选总价。
-4. 在「分类」新增分组或种类、改名和删除。删除仍有关联衣物的种类时先选接收分类。
+4. 在「分类」点种类名称即可改名或删除，点分组名称可新增该组的种类。删除仍有关联衣物的种类时先选接收种类。
 5. 在「设置 → 界面风格」使用同一张示例照片预览并应用主题。档案及照片保存在本机应用数据中，卸载时系统会移除这些数据。
 
 ## 开发环境
@@ -52,6 +52,7 @@ openspec validate --all --strict
 adb devices -l
 node scripts/android-smoke.mjs emulator-5554
 node scripts/android-catalog-smoke.mjs emulator-5554
+node scripts/android-catalog-smoke.mjs emulator-5554 --categories-only
 .\gradlew.bat :androidApp:connectedDebugAndroidTest
 node --test scripts/workflow.test.mjs
 node --test scripts/workflow.integration.test.mjs
@@ -60,6 +61,8 @@ node --test scripts/workflow.integration.test.mjs
 在 macOS 和 Linux 上将 `.\gradlew.bat` 改为 `./gradlew`。第一个 Android 脚本会安装 APK 并验证 Kuikly 首页；第二个在指定模拟器上创建、修改和删除一条测试档案，并验证查询与主题恢复。设备测试覆盖 Room 组合查询、分类迁移和私有照片导入。运行前启动并解锁设备，将示例序列号替换为 `adb devices -l` 列出的实际值。将 Android SDK 的 `platform-tools` 加入 `PATH`，或设置 `ANDROID_HOME`。
 
 在带虚拟后置相机的专用模拟器上，可为第二个脚本追加 `--media`，验证应用内拍照和系统选图入口。脚本会给测试 App 授予相机权限。
+
+使用 `--categories-only` 验证单一分类标签、改名、删除确认及关联衣物迁移。脚本使用预置的「上装」和「衬衣」作为测试环境中的分组和迁移目标。
 
 当前目录 `F:\衣柜app` 含中文。若 Windows 上的 Gradle 单元测试进程报 `ClassNotFoundException`，可以映射空闲盘符后从根目录重跑。切换到映射盘符后先执行一次 `clean`，避免 KSP 的增量目录缓存混用两种路径。
 

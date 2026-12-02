@@ -8,6 +8,7 @@
 | 决策 | [Kuikly 按钮让文字行盒决定高度](决策/kuikly-content-sized-controls.md) | Android、中文截字、导航、按钮、大字号 | `wardrobe-visual-redesign` · `DEC-01` | 生效 |
 | 错误 | [OpenSpec 严格校验报需求正文过长](错误/openspec-long-requirement.md) | OpenSpec 2.2.0、`--strict`、正文超过 500 字符 | `complete-development-spec` · `ERR-01` | 已验证 |
 | 错误 | [Kuikly Android 渲染器启动时找不到 RecyclerView](错误/kuikly-recyclerview-runtime.md) | Android、Kuikly、RecyclerView、NoClassDefFoundError | `wardrobe-catalog` · `ERR-03` | 已验证 |
+| 错误 | [Kuikly 列表项必须生成一个根节点](错误/kuikly-vfor-single-child.md) | Kuikly、vfor、each、子节点数量 | `simplify-category-labels` · `ERR-02` | 已验证 |
 
 ## 登记方式
 
