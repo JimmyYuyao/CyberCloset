@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | 决策 | [决策与错误共用版本化项目记忆](决策/versioned-project-memory.md) | OpenSpec、Git 暂存区、Agent 交接 | `complete-development-spec` · `DEC-01` | 生效 |
 | 错误 | [OpenSpec 严格校验报需求正文过长](错误/openspec-long-requirement.md) | OpenSpec 2.2.0、`--strict`、正文超过 500 字符 | `complete-development-spec` · `ERR-01` | 已验证 |
+| 错误 | [Kuikly Android 渲染器启动时找不到 RecyclerView](错误/kuikly-recyclerview-runtime.md) | Android、Kuikly、RecyclerView、NoClassDefFoundError | `wardrobe-catalog` · `ERR-03` | 已验证 |
 
 ## 登记方式
 

@@ -1,6 +1,23 @@
 # 衣柜 App
 
-基于 Kuikly 和 Kotlin Multiplatform 的衣柜应用。当前基础版本包含 Android 宿主和共享模块，启动后显示「我的衣柜」。业务功能从首个经人工审核的 OpenSpec 变更开始开发。
+CyberCloset 是基于 Kuikly 和 Kotlin Multiplatform 的个人衣柜应用。Android 首版将衣服、鞋履、帽饰和配饰保存在本机，可以按照片和条件找回想要的单品。
+
+## 首版产品范围
+
+- **衣物档案**。新增、查看、修改和删除。支持名称、细分类别、年月日、全款或定金加尾款、照片颜色、一至五星喜爱程度及备注。
+- **照片与颜色**。App 内拍照、系统相册选图、封面照片和本地颜色识别。识别结果可手动修正。
+- **查询与分类**。名称模糊匹配，可组合种类、日期、总价和颜色筛选。用户可添加、修改和删除分类。
+- **五套主题**。简洁、可爱、华丽欧式、动漫、哥特，能在设置中预览和切换。
+
+首版资料保存在 `wardrobe-catalog` 归档中。[需求提案及四份验收规格](openspec/changes/archive/2026-12-02-wardrobe-catalog/proposal.md) · [软件架构设计](openspec/changes/archive/2026-12-02-wardrobe-catalog/system-design-review.md) · [界面设计](openspec/changes/archive/2026-12-02-wardrobe-catalog/ui-design-review.md)
+
+## 开始使用
+
+1. 在「衣柜」点「＋ 添加衣物」。填写名称和种类即可保存，其他字段可随时补录。
+2. 点「添加照片」后选择 App 内拍照或系统相册。第一张默认为封面，每件最多五张。识别出的颜色可手动调整。
+3. 在首页输入部分名称，或打开筛选面板组合种类、日期、总价和颜色。尾款待补录的衣物没有可筛选总价。
+4. 在「分类」新增分组或种类、改名和删除。删除仍有关联衣物的种类时先选接收分类。
+5. 在「设置 → 界面风格」预览并应用主题。档案及照片保存在本机应用数据中，卸载前请留意系统会移除这些应用数据。
 
 ## 开发环境
 
@@ -32,19 +49,23 @@ openspec validate --all --strict
 .\gradlew.bat :androidApp:assembleDebug
 adb devices -l
 node scripts/android-smoke.mjs emulator-5554
+node scripts/android-catalog-smoke.mjs emulator-5554
+.\gradlew.bat :androidApp:connectedDebugAndroidTest
 node --test scripts/workflow.test.mjs
 node --test scripts/workflow.integration.test.mjs
 ```
 
-在 macOS 和 Linux 上将 `.\gradlew.bat` 改为 `./gradlew`。集成测试会在指定设备安装调试 APK，启动应用并验证 Kuikly 渲染的「我的衣柜」。运行前启动并解锁设备，将示例序列号替换为 `adb devices -l` 列出的实际值。将 Android SDK 的 `platform-tools` 加入 `PATH`，或设置 `ANDROID_HOME`。
+在 macOS 和 Linux 上将 `.\gradlew.bat` 改为 `./gradlew`。第一个 Android 脚本会安装 APK 并验证 Kuikly 首页；第二个在指定模拟器上创建、修改和删除一条测试档案，并验证查询与主题恢复。设备测试覆盖 Room 组合查询、分类迁移和私有照片导入。运行前启动并解锁设备，将示例序列号替换为 `adb devices -l` 列出的实际值。将 Android SDK 的 `platform-tools` 加入 `PATH`，或设置 `ANDROID_HOME`。
 
-当前目录 `F:\衣柜app` 含中文。若 Windows 上的 Gradle 单元测试进程报 `ClassNotFoundException`，可以映射空闲盘符后从根目录重跑。在当前工作区已验证以下方式。
+在带虚拟后置相机的专用模拟器上，可为第二个脚本追加 `--media`，验证应用内拍照和系统选图入口。脚本会给测试 App 授予相机权限。
+
+当前目录 `F:\衣柜app` 含中文。若 Windows 上的 Gradle 单元测试进程报 `ClassNotFoundException`，可以映射空闲盘符后从根目录重跑。切换到映射盘符后先执行一次 `clean`，避免 KSP 的增量目录缓存混用两种路径。
 
 ```powershell
 subst W: "F:\衣柜app"
 Push-Location W:\
 try {
-    .\gradlew.bat :shared:testDebugUnitTest
+    .\gradlew.bat clean :shared:testDebugUnitTest
     if ($LASTEXITCODE -ne 0) { throw '单元测试失败' }
     .\gradlew.bat :androidApp:assembleDebug
     if ($LASTEXITCODE -ne 0) { throw '构建失败' }

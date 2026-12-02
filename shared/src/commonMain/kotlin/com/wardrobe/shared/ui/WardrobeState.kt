@@ -1,0 +1,434 @@
+package com.wardrobe.shared.ui
+
+import com.tencent.kuikly.core.base.PagerScope
+import com.tencent.kuikly.core.reactive.handler.observable
+import com.wardrobe.shared.catalog.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+
+internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO }
+
+internal data class GarmentDraft(
+    val garment: Garment,
+    val full: String = garment.price.full?.let(::moneyInput).orEmpty(),
+    val deposit: String = garment.price.deposit?.let(::moneyInput).orEmpty(),
+    val balance: String = garment.price.balance?.let(::moneyInput).orEmpty(),
+    val balanceUnknown: Boolean = garment.price.mode == PriceMode.SPLIT && garment.price.balance == null,
+    val manualColor: Boolean = garment.colors.any { it.manual },
+)
+
+internal data class FilterDraft(
+    val categoryIds: Set<Long> = emptySet(),
+    val colors: Set<ClothingColor> = emptySet(),
+    val dateFrom: String? = null,
+    val dateTo: String? = null,
+    val priceFrom: String = "",
+    val priceTo: String = "",
+)
+
+internal data class CategoryDraft(val id: Long? = null, val parentId: Long? = null, val name: String = "", val fromEditor: Boolean = false)
+internal data class Confirmation(val title: String, val message: String, val action: String, val accept: () -> Unit)
+
+internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerScope) {
+    private val scope = CoroutineScope(SupervisorJob() + object : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) = backend.dispatchToPage(block::run)
+    })
+    private var queryJob: Job? = null
+    private var analysisJob: Job? = null
+    private var originalDraft: GarmentDraft? = null
+    private val recentImports = mutableListOf<GarmentPhoto>()
+    private var openedFrom = Screen.HOME
+    private var returnFromEdit = Screen.HOME
+    private var returnFromPhoto = Screen.DETAIL
+
+    var screen by pager.observable(Screen.HOME)
+        private set
+    var theme by pager.observable(WardrobeTheme.SIMPLE)
+        private set
+    var previewTheme by pager.observable(WardrobeTheme.SIMPLE)
+    var categories by pager.observable(emptyList<Category>())
+        private set
+    var categoryCounts by pager.observable(emptyMap<Long, Int>())
+        private set
+    var collapsedGroups by pager.observable(emptySet<Long>())
+        private set
+    var filter by pager.observable(CatalogFilter())
+        private set
+    var searchReset by pager.observable(0)
+        private set
+    var filterDraft by pager.observable(FilterDraft())
+    var garments by pager.observable(emptyList<Garment>())
+        private set
+    var resultCount by pager.observable(0)
+        private set
+    var loading by pager.observable(true)
+        private set
+    var busy by pager.observable(false)
+        private set
+    var error by pager.observable("")
+        private set
+    var queryFailed by pager.observable(false)
+        private set
+    var draft by pager.observable<GarmentDraft?>(null)
+        private set
+    var selected by pager.observable<Garment?>(null)
+        private set
+    var categoryDraft by pager.observable(CategoryDraft())
+    var moving by pager.observable<Category?>(null)
+        private set
+    var replacementId by pager.observable<Long?>(null)
+    var confirmation by pager.observable<Confirmation?>(null)
+    var pictureIndex by pager.observable(0)
+    var mediaMenu by pager.observable(false)
+    var colorStatus by pager.observable("")
+        private set
+    var homeOffset = 0f
+
+    fun start() = execute {
+        try {
+            categories = backend.categories()
+            val persisted = backend.loadTheme()
+            theme = WardrobeTheme.entries.firstOrNull { it.id == persisted } ?: WardrobeTheme.SIMPLE
+            refresh()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            loading = false
+            queryFailed = true
+        }
+    }
+
+    fun stop() = scope.cancel()
+
+    fun categoryPath(id: Long): String {
+        val category = categories.find { it.id == id } ?: return "请选择种类"
+        return categories.find { it.id == category.parentId }?.let { "${it.name} / ${category.name}" } ?: category.name
+    }
+
+    fun themePage() {
+        previewTheme = theme
+        go(Screen.THEMES)
+    }
+
+    fun applyTheme() = execute(blocking = true) {
+        backend.storeTheme(previewTheme.id)
+        theme = previewTheme
+        go(Screen.SETTINGS)
+    }
+
+    fun tab(target: Screen) {
+        go(target)
+        if (target == Screen.CATEGORIES) refreshCounts()
+    }
+
+    fun keyword(value: String) {
+        if (filter.keyword == value) return
+        filter = filter.copy(keyword = value)
+        homeOffset = 0f
+        refresh(debounce = true)
+    }
+
+    fun clearKeyword() {
+        keyword("")
+        searchReset++
+    }
+
+    fun nextSort() {
+        filter = filter.copy(sort = CatalogSort.entries[(filter.sort.ordinal + 1) % CatalogSort.entries.size])
+        homeOffset = 0f
+        refresh()
+    }
+
+    fun filterPage() {
+        filterDraft = FilterDraft(filter.categories, filter.colors, filter.dateFrom, filter.dateTo,
+            filter.priceFrom?.let(::moneyInput).orEmpty(), filter.priceTo?.let(::moneyInput).orEmpty())
+        go(Screen.FILTER)
+    }
+
+    fun filterDate(from: Boolean) = execute {
+        val current = if (from) filterDraft.dateFrom else filterDraft.dateTo
+        val date = backend.chooseDate(current) ?: return@execute
+        filterDraft = if (from) filterDraft.copy(dateFrom = date) else filterDraft.copy(dateTo = date)
+    }
+
+    fun toggleFilterCategory(category: Category) {
+        val children = categories.filter { it.parentId == category.id }.map { it.id }.toSet()
+        val current = filterDraft.categoryIds
+        val next = if (category.parentId == null) {
+            if (category.id in current || children.isNotEmpty() && current.containsAll(children)) current - category.id - children
+            else current - children + category.id
+        } else if (category.parentId in current) {
+            current - category.parentId + (categories.filter { it.parentId == category.parentId }.map { it.id }.toSet() - category.id)
+        } else if (category.id in current) current - category.id else current + category.id
+        filterDraft = filterDraft.copy(categoryIds = next)
+    }
+
+    fun applyFilter() = execute {
+        val from = parseMoney(filterDraft.priceFrom)
+        val to = parseMoney(filterDraft.priceTo)
+        checkRange(from, to, "价格区间")
+        checkRange(filterDraft.dateFrom, filterDraft.dateTo, "日期区间")
+        filter = filter.copy(categories = filterDraft.categoryIds, dateFrom = filterDraft.dateFrom, dateTo = filterDraft.dateTo,
+            priceFrom = from, priceTo = to, colors = filterDraft.colors)
+        homeOffset = 0f
+        go(Screen.HOME)
+        refresh()
+    }
+
+    fun updateFilter(value: CatalogFilter) {
+        filter = value
+        homeOffset = 0f
+        refresh()
+    }
+
+    fun showCategory(category: Category) {
+        updateFilter(CatalogFilter(categories = setOf(category.id)))
+        go(Screen.HOME)
+    }
+
+    fun changeGroup(id: Long) {
+        collapsedGroups = if (id in collapsedGroups) collapsedGroups - id else collapsedGroups + id
+    }
+
+    fun refresh(debounce: Boolean = false, more: Boolean = false) {
+        queryJob?.cancel()
+        val current = filter
+        queryJob = scope.launch {
+            loading = true
+            queryFailed = false
+            try {
+                if (debounce) delay(180)
+                val page = backend.search(current, if (more) garments.size else 0, 40)
+                garments = if (more) (garments + page.items).distinctBy { it.id } else page.items
+                resultCount = page.total
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                queryFailed = true
+            } finally {
+                if (current == filter) loading = false
+            }
+        }
+    }
+
+    fun detail(id: Long) = execute(blocking = true) {
+        openedFrom = screen
+        selected = backend.read(id) ?: throw WardrobeError("这件衣物已删除。")
+        pictureIndex = 0
+        go(Screen.DETAIL)
+    }
+
+    fun editor(item: Garment? = null) {
+        returnFromEdit = screen
+        val next = GarmentDraft(item ?: Garment())
+        originalDraft = next
+        draft = next
+        pictureIndex = 0
+        colorStatus = ""
+        mediaMenu = false
+        go(Screen.EDIT)
+    }
+
+    fun updateDraft(update: (GarmentDraft) -> GarmentDraft) {
+        val current = draft ?: return
+        val next = update(current)
+        if (next != current) draft = next
+    }
+
+    fun updateGarment(update: (Garment) -> Garment) = updateDraft { it.copy(garment = update(it.garment)) }
+
+    fun draftDate() = execute {
+        val date = backend.chooseDate(draft?.garment?.purchasedOn) ?: return@execute
+        updateGarment { it.copy(purchasedOn = date) }
+    }
+
+    fun selectCategory(id: Long) {
+        updateGarment { it.copy(categoryId = id) }
+        go(Screen.EDIT)
+    }
+
+    fun setManualColors(colors: List<GarmentColor>) {
+        analysisJob?.cancel()
+        colorStatus = ""
+        updateDraft { it.copy(manualColor = true, garment = it.garment.copy(colors = colors.map { color -> color.copy(manual = true) })) }
+    }
+
+    fun toggleColor(color: ClothingColor) {
+        val current = draft?.garment?.colors.orEmpty()
+        val next = if (current.any { it.color == color }) current.filterNot { it.color == color } else current + GarmentColor(color, true)
+        setManualColors(next)
+    }
+
+    fun photoAction(source: PhotoSource) = execute(blocking = true) {
+        mediaMenu = false
+        val existing = draft?.garment?.photos ?: return@execute
+        if (existing.size >= 5) throw WardrobeError("每件衣物最多保存五张照片。")
+        val imported = backend.choosePhotos(source, 5 - existing.size)
+        recentImports += imported
+        updateGarment { it.copy(photos = existing + imported) }
+        if (existing.isEmpty() && imported.isNotEmpty()) suggestColors()
+    }
+
+    fun editPhoto(photo: GarmentPhoto, remove: Boolean) {
+        val current = draft?.garment?.photos ?: return
+        val remaining = current.filterNot { it.key == photo.key }
+        val updated = if (remove) remaining else listOf(photo) + remaining
+        updateGarment { it.copy(photos = updated) }
+        if (current.firstOrNull() != updated.firstOrNull()) suggestColors()
+    }
+
+    fun suggestColors(force: Boolean = false) {
+        analysisJob?.cancel()
+        val initial = draft ?: return
+        if (initial.manualColor && !force) return
+        val cover = initial.garment.photos.firstOrNull()
+        updateDraft { it.copy(manualColor = false, garment = it.garment.copy(colors = emptyList())) }
+        if (cover == null) { colorStatus = ""; return }
+        colorStatus = "正在识别颜色"
+        analysisJob = scope.launch {
+            val result = try {
+                backend.analyze(cover)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ColorSuggestion(emptyList(), false)
+            }
+            if (draft?.garment?.photos?.firstOrNull() != cover || draft?.manualColor == true) return@launch
+            colorStatus = if (result.reliable) "已从封面识别" else "识别不确定，请选择颜色"
+            if (result.reliable) updateGarment { it.copy(colors = result.colors.map { color -> GarmentColor(color, false) }) }
+        }
+    }
+
+    fun save() = execute(blocking = true) {
+        analysisJob?.join()
+        val current = draft ?: return@execute
+        val item = current.garment
+        if (item.name.isBlank()) throw WardrobeError("请填写衣物名称。")
+        if (categories.none { it.id == item.categoryId && it.parentId != null }) throw WardrobeError("请选择衣物种类。")
+        val validated = item.copy(purchasedOn = validateDate(item.purchasedOn.orEmpty()), price = makePrice(item.price.mode,
+            current.full, current.deposit, current.balance, current.balanceUnknown))
+        val id = backend.save(validated)
+        analysisJob?.cancel()
+        draft = null
+        originalDraft = null
+        selected = validated.copy(id = id)
+        val cleanup = recentImports.toList()
+        recentImports.clear()
+        go(returnFromEdit)
+        refresh()
+        if (cleanup.isNotEmpty()) backend.releaseDraft(cleanup)
+    }
+
+    fun photoPage(index: Int) {
+        returnFromPhoto = screen
+        pictureIndex = index
+        go(Screen.PHOTO)
+    }
+
+    fun photoList(): List<GarmentPhoto> = if (returnFromPhoto == Screen.EDIT) draft?.garment?.photos.orEmpty() else selected?.photos.orEmpty()
+
+    fun deleteGarment() {
+        val item = selected ?: return
+        confirmation = Confirmation("删除衣物？", "删除「${item.name}」及其档案照片，此操作无法撤销。", "确认删除") {
+            execute(blocking = true) { backend.delete(item.id); selected = null; go(openedFrom); refresh() }
+        }
+    }
+
+    fun categoryEditor(value: Category? = null, parent: Long? = value?.parentId, fromEditor: Boolean = false) {
+        categoryDraft = CategoryDraft(value?.id, parent, value?.name.orEmpty(), fromEditor)
+        go(Screen.EDIT_CATEGORY)
+    }
+
+    fun saveCategory() = execute(blocking = true) {
+        val value = categoryDraft
+        val id = backend.saveCategory(value.id, value.parentId, value.name)
+        categories = backend.categories()
+        if (value.fromEditor) selectCategory(id) else { go(Screen.CATEGORIES); refreshCounts() }
+    }
+
+    fun requestDeleteCategory(category: Category) {
+        if (categories.any { it.parentId == category.id }) { error = "请先处理此分组下的二级种类。"; return }
+        val count = categoryCounts[category.id] ?: 0
+        if (count > 0) {
+            moving = category
+            replacementId = null
+            go(Screen.MOVE_CATEGORY)
+        } else {
+            confirmation = Confirmation("删除分类？", "确定删除「${category.name}」？", "确认删除分类") { deleteCategory(category, null) }
+        }
+    }
+
+    fun deleteCategory(category: Category, replacement: Long?) = execute(blocking = true) {
+        backend.deleteCategory(category.id, replacement)
+        categories = backend.categories()
+        filter = filter.copy(categories = filter.categories - category.id)
+        go(Screen.CATEGORIES)
+        refreshCounts()
+        refresh()
+    }
+
+    private fun refreshCounts() = execute {
+        categories = backend.categories()
+        categoryCounts = categories.associate { it.id to backend.categoryCount(it.id) }
+    }
+
+    fun go(target: Screen) { error = ""; screen = target }
+
+    fun back() {
+        if (busy) return
+        if (confirmation != null) { confirmation = null; return }
+        if (mediaMenu) { mediaMenu = false; return }
+        when (screen) {
+            Screen.HOME -> backend.close()
+            Screen.DETAIL -> go(openedFrom)
+            Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER -> go(Screen.HOME)
+            Screen.THEMES -> go(Screen.SETTINGS)
+            Screen.PHOTO -> go(returnFromPhoto)
+            Screen.PICK_CATEGORY, Screen.COLORS -> go(Screen.EDIT)
+            Screen.EDIT_CATEGORY -> go(if (categoryDraft.fromEditor) Screen.PICK_CATEGORY else Screen.CATEGORIES)
+            Screen.MOVE_CATEGORY -> go(Screen.CATEGORIES)
+            Screen.EDIT -> if (draft == originalDraft) discard() else {
+                confirmation = Confirmation("放弃更改？", "尚未保存的衣物修改和新照片将被放弃。", "放弃更改") { discard() }
+            }
+        }
+    }
+
+    private fun discard() = execute(blocking = true) {
+        analysisJob?.cancel()
+        draft = null
+        originalDraft = null
+        val cleanup = recentImports.toList()
+        recentImports.clear()
+        go(returnFromEdit)
+        if (cleanup.isNotEmpty()) backend.releaseDraft(cleanup)
+    }
+
+    fun url(photo: GarmentPhoto, thumbnail: Boolean) = backend.imageUrl(photo, thumbnail)
+
+    private fun execute(blocking: Boolean = false, action: suspend () -> Unit) {
+        if (blocking && busy) return
+        if (blocking) busy = true
+        error = ""
+        scope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expected: WardrobeError) {
+                error = expected.message.orEmpty()
+            } catch (_: Exception) {
+                error = "操作未完成，请重试。"
+            } finally {
+                if (blocking) busy = false
+            }
+        }
+    }
+}

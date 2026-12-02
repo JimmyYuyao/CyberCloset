@@ -12,6 +12,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0")
             implementation("com.tencent.kuikly-open:core:$kuiklyVersion")
             implementation("com.tencent.kuikly-open:core-annotations:$kuiklyVersion")
         }

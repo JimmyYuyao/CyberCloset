@@ -1,22 +1,93 @@
 package com.wardrobe.app
 
-import android.app.Activity
+import android.Manifest
+import android.app.DatePickerDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.tencent.kuikly.core.render.android.adapter.KuiklyRenderAdapterManager
 import com.tencent.kuikly.core.render.android.context.KuiklyRenderCoreExecuteModeBase
 import com.tencent.kuikly.core.render.android.expand.KuiklyBaseView
 import com.tencent.kuikly.core.render.android.expand.KuiklyRenderViewBaseDelegatorDelegate
+import com.tencent.kuikly.core.render.android.scheduler.KuiklyRenderCoreContextScheduler
+import com.wardrobe.app.media.PhotoFiles
+import com.wardrobe.app.media.WardrobeCameraActivity
+import com.wardrobe.app.media.WardrobeImageAdapter
+import com.wardrobe.app.storage.WardrobeDatabase
+import com.wardrobe.app.storage.WardrobeStore
 import com.wardrobe.shared.WARDROBE_ROUTE
+import com.wardrobe.shared.catalog.CatalogFilter
+import com.wardrobe.shared.catalog.Garment
+import com.wardrobe.shared.catalog.GarmentPhoto
+import com.wardrobe.shared.catalog.PhotoSource
+import com.wardrobe.shared.catalog.WardrobeBackend
+import com.wardrobe.shared.catalog.WardrobeError
+import com.wardrobe.shared.catalog.WardrobeRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Calendar
+import java.util.Locale
+import java.util.UUID
 
-class MainActivity : Activity() {
+/** Android 宿主，将系统选择器和存储适配到共享 Kuikly 界面。 */
+class MainActivity : ComponentActivity() {
+    private val session = UUID.randomUUID().toString()
     private lateinit var wardrobeView: KuiklyBaseView
+    private var cameraResult: CompletableDeferred<List<Uri>>? = null
+    private var galleryResult: CompletableDeferred<List<Uri>>? = null
+    private var permissionResult: CompletableDeferred<Boolean>? = null
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val name = result.data?.getStringExtra(WardrobeCameraActivity.CAPTURE_NAME).takeIf { result.resultCode == RESULT_OK }
+        val image = name?.takeIf { it.startsWith("wardrobe-camera-") && File(it).name == it }?.let { Uri.fromFile(File(cacheDir, it)) }
+        val pending = cameraResult
+        if (pending == null || !pending.complete(listOfNotNull(image))) image?.path?.let { File(it).delete() }
+    }
+    private val requestOnePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        galleryResult?.complete(listOfNotNull(uri))
+    }
+    private val requestPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        galleryResult?.complete(uris)
+    }
+    private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionResult?.complete(granted)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val photos = PhotoFiles(applicationContext)
+        val store = WardrobeStore(WardrobeDatabase.open(this))
+        val backend = AndroidWardrobeBackend(store, photos)
+        WardrobeRegistry.attach(session, backend)
+        if (KuiklyRenderAdapterManager.krImageAdapter == null) {
+            KuiklyRenderAdapterManager.krImageAdapter = WardrobeImageAdapter(applicationContext)
+        }
         wardrobeView = KuiklyBaseView(this, object : KuiklyRenderViewBaseDelegatorDelegate {
             override fun coreExecuteModeX() = KuiklyRenderCoreExecuteModeBase.JVM
         })
         setContentView(wardrobeView)
-        wardrobeView.onAttach("", WARDROBE_ROUTE, emptyMap())
+        wardrobeView.onAttach("", WARDROBE_ROUTE, mapOf("session" to session))
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = wardrobeView.sendEvent("wardrobe-back", emptyMap())
+        })
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                backend.cleanOrphans()
+            } catch (error: android.database.sqlite.SQLiteException) {
+                android.util.Log.w("Wardrobe", "跳过本次照片清理，数据库暂不可用。", error)
+            }
+        }
     }
 
     override fun onResume() {
@@ -31,6 +102,111 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         wardrobeView.onDetach()
+        WardrobeRegistry.detach(session)
+        cameraResult?.cancel()
+        galleryResult?.cancel()
+        permissionResult?.cancel()
         super.onDestroy()
     }
+
+    private suspend fun awaitPhotos(source: PhotoSource, remaining: Int): List<Uri> = withContext(Dispatchers.Main.immediate) {
+        when (source) {
+            PhotoSource.CAMERA -> {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    val pending = CompletableDeferred<Boolean>()
+                    permissionResult = pending
+                    val granted = try { requestPermission.launch(Manifest.permission.CAMERA); pending.await() } finally { permissionResult = null }
+                    if (!granted) throw WardrobeError("相机权限未开启，可以从相册选择照片。")
+                }
+                val pending = CompletableDeferred<List<Uri>>()
+                cameraResult = pending
+                try { requestCamera.launch(Intent(this@MainActivity, WardrobeCameraActivity::class.java)); pending.await() } finally { cameraResult = null }
+            }
+            PhotoSource.GALLERY -> {
+                val pending = CompletableDeferred<List<Uri>>()
+                galleryResult = pending
+                val input = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                try {
+                    if (remaining == 1) requestOnePhoto.launch(input) else requestPhotos.launch(input)
+                    pending.await().take(remaining)
+                } finally { galleryResult = null }
+            }
+        }
+    }
+
+    private inner class AndroidWardrobeBackend(private val store: WardrobeStore, private val files: PhotoFiles) : WardrobeBackend {
+        private val preferences = getSharedPreferences("wardrobe-appearance", MODE_PRIVATE)
+
+        override suspend fun categories() = store.categories()
+        override suspend fun search(filter: CatalogFilter, offset: Int, limit: Int) = store.search(filter, offset, limit)
+        override suspend fun read(id: Long) = store.read(id)
+
+        override suspend fun save(garment: Garment): Long = mediaLock.withLock {
+            val (id, removed) = store.save(garment)
+            eraseFiles(removed)
+            id
+        }
+
+        override suspend fun delete(id: Long) = mediaLock.withLock { eraseFiles(store.delete(id)) }
+        override suspend fun saveCategory(id: Long?, parentId: Long?, name: String) = store.saveCategory(id, parentId, name)
+        override suspend fun deleteCategory(id: Long, replacementId: Long?) = store.deleteCategory(id, replacementId)
+        override suspend fun categoryCount(id: Long) = store.categoryCount(id)
+
+        override suspend fun choosePhotos(source: PhotoSource, remaining: Int): List<GarmentPhoto> {
+            val selected = awaitPhotos(source, remaining)
+            return withContext(Dispatchers.IO) {
+                val imported = mutableListOf<GarmentPhoto>()
+                try {
+                    for (uri in selected) imported += files.import(uri)
+                    imported.toList()
+                } catch (error: Exception) {
+                    imported.forEach(files::delete)
+                    throw error
+                } finally {
+                    if (source == PhotoSource.CAMERA) selected.mapNotNull { it.path }.forEach { File(it).delete() }
+                }
+            }
+        }
+
+        override suspend fun analyze(photo: GarmentPhoto) = withContext(Dispatchers.IO) { files.analyze(photo) }
+
+        override suspend fun releaseDraft(photos: List<GarmentPhoto>) = mediaLock.withLock {
+            val unused = photos.filterNot { store.photoReferenced(it.key) }
+            eraseFiles(unused)
+        }
+
+        override fun imageUrl(photo: GarmentPhoto, thumbnail: Boolean) = files.url(photo, thumbnail)
+
+        override suspend fun chooseDate(initial: String?): String? = withContext(Dispatchers.Main.immediate) {
+            val calendar = Calendar.getInstance()
+            val parts = initial?.split('-')?.mapNotNull { it.toIntOrNull() }.orEmpty()
+            val result = CompletableDeferred<String?>()
+            val dialog = DatePickerDialog(this@MainActivity, { _, year, month, day ->
+                result.complete(String.format(Locale.ROOT, "%04d-%02d-%02d", year, month + 1, day))
+            }, parts.getOrNull(0) ?: calendar.get(Calendar.YEAR),
+                parts.getOrNull(1)?.minus(1) ?: calendar.get(Calendar.MONTH),
+                parts.getOrNull(2) ?: calendar.get(Calendar.DAY_OF_MONTH))
+            dialog.setOnDismissListener { result.complete(null) }
+            dialog.show()
+            try { result.await() } finally { dialog.dismiss() }
+        }
+
+        override suspend fun loadTheme(): String = withContext(Dispatchers.IO) { preferences.getString("theme", "simple") ?: "simple" }
+
+        override suspend fun storeTheme(id: String) = withContext(Dispatchers.IO) {
+            if (!preferences.edit().putString("theme", id).commit()) throw WardrobeError("风格保存失败，请重试。")
+        }
+
+        override fun dispatchToPage(task: () -> Unit) = KuiklyRenderCoreContextScheduler.scheduleTask(0, task)
+        override fun close() = runOnUiThread { finish() }
+
+        suspend fun cleanOrphans() = mediaLock.withLock {
+            val keys = store.photoKeys()
+            withContext(Dispatchers.IO) { files.collectUnreferenced(keys) }
+        }
+
+        private suspend fun eraseFiles(photos: List<GarmentPhoto>) = withContext(Dispatchers.IO) { photos.forEach(files::delete) }
+    }
+
+    private companion object { val mediaLock = Mutex() }
 }
