@@ -1,0 +1,57 @@
+name: wardrobe-workflow
+version: 1
+description: 衣柜项目的需求审核、实施、测试与交付流程
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: 问题、目标、范围与影响
+    template: proposal.md
+    requires: []
+  - id: specs
+    generates: specs/*/spec.md
+    description: 供人工审阅的规格增量与可验证场景
+    template: spec.md
+    requires: [proposal]
+  - id: approval
+    generates: approval.md
+    description: 对当前提案和规格的人工审核记录
+    template: approval.md
+    instruction: |
+      将提案和规格交给负责人审核并暂停。收到明确批准后才可据实录入审核记录，附审批来源和当前需求指纹。
+      仅有模板、口头推断或 Agent 自审均不能进入计划。
+    requires: [proposal, specs]
+  - id: design
+    generates: design.md
+    description: 技术方案、风险和验证计划
+    template: design.md
+    instruction: 先运行 node scripts/workflow.mjs approval <变更ID>，通过后编写设计。
+    requires: [approval]
+  - id: tasks
+    generates: tasks.md
+    description: 按执行顺序列出实施任务
+    template: tasks.md
+    requires: [design]
+  - id: unit-test
+    generates: unit-test.md
+    description: 单元测试的命令、环境和实际结果
+    template: unit-test.md
+    instruction: 实施任务全部完成后执行单元测试，照实记录结果。通过后才能进入集成测试。
+    requires: [tasks]
+  - id: integration-test
+    generates: integration-test.md
+    description: 集成测试的命令、环境和实际结果
+    template: integration-test.md
+    instruction: 确认单元测试实际通过后执行集成测试。没有运行条件时记录阻塞，不得填通过。
+    requires: [unit-test]
+  - id: code-review
+    generates: code-review.md
+    description: 代码评审结论和问题处理记录
+    template: code-review.md
+    instruction: 两类测试通过后审查最终差异与规格，修复阻塞问题并复测后再记录通过。
+    requires: [integration-test]
+apply:
+  requires: [approval, design, tasks]
+  tracks: tasks.md
+  instruction: |
+    先检查当前需求指纹对应的人工审核记录。只实施已批准的范围，逐项勾选完成的实施任务。
+    实施后依次运行单元测试、集成测试和代码评审。通过提交门禁后运行 OpenSpec 严格验证、归档并提交。

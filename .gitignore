@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+*.iml
+**/build/
+local.properties
+.local-tools/
+node_modules/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.apk
+*.aab
