@@ -1,4 +1,4 @@
-# 衣柜 App
+# CyberCloset
 
 CyberCloset 是基于 Kuikly 和 Kotlin Multiplatform 的个人衣柜应用。Android 首版将衣服、鞋履、帽饰和配饰保存在本机，可以按照片和条件找回想要的单品。
 
