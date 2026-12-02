@@ -7,9 +7,12 @@ import com.tencent.kuikly.core.base.Color
 import com.tencent.kuikly.core.base.ViewContainer
 import com.tencent.kuikly.core.directives.vfor
 import com.tencent.kuikly.core.directives.vif
+import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
 import com.tencent.kuikly.core.reactive.collection.ObservableList
 import com.tencent.kuikly.core.views.Image
 import com.tencent.kuikly.core.views.Input
+import com.tencent.kuikly.core.views.PageList
+import com.tencent.kuikly.core.views.PageListView
 import com.tencent.kuikly.core.views.Scroller
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
@@ -458,11 +461,13 @@ internal class WardrobeUi(
         styledCover: Boolean = false,
     ) = View {
         attr { height(size); backgroundColor(Color(state.theme.background)); borderRadius(state.theme.radius); justifyContentCenter(); alignItemsCenter() }
-        column {
-            attr { alignItemsCenter() }
-            icon("closet", 28f) { state.theme.muted }
-            space(4f)
-            label({ "无照片" }, 14f, muted = true)
+        vif({ get() == null }) {
+            column {
+                attr { alignItemsCenter() }
+                icon("closet", 28f) { state.theme.muted }
+                space(4f)
+                label({ "无照片" }, 14f, muted = true)
+            }
         }
         vif({ get() != null }) {
             Image {
@@ -495,10 +500,7 @@ internal class WardrobeUi(
         header({ "衣物详情" }) { action({ "更多" }) { state.detailMenu = true } }
         scrolled {
             val item = state.selected ?: return@scrolled
-            View {
-                photo({ item.photos.getOrNull(state.pictureIndex) }, 300f, false, { "${item.name}，第 ${state.pictureIndex + 1} 张照片" })
-                event { click { if (item.photos.isNotEmpty()) state.photoPage(state.pictureIndex) } }
-            }
+            savedPhotoPager(item.photos, 300f, state::photoPage)
             space()
             label({ item.name }, 28f, heading = true)
             label({ state.categoryPath(item.categoryId) }, muted = true)
@@ -531,6 +533,62 @@ internal class WardrobeUi(
         }
         error()
         footer({ "编辑" }) { state.selected?.let { state.editor(it) } }
+    }
+
+    /** 让详情和大图共用原生照片分页，箭头操作与手势同步到同一选中页。 */
+    private fun ViewContainer<*, *>.savedPhotoPager(
+        photos: List<GarmentPhoto>,
+        height: Float,
+        open: ((Int) -> Unit)? = null,
+    ) {
+        if (photos.size <= 1) {
+            View {
+                photo({ photos.firstOrNull() }, height, false, { "衣物照片 1" })
+                if (photos.isNotEmpty() && open != null) event { click { open(0) } }
+            }
+            return
+        }
+
+        val initialIndex = state.pictureIndex.coerceIn(photos.indices)
+        var pages: PageListView<*, *>? = null
+        PageList {
+            pages = this
+            attr {
+                pageDirection(true)
+                pageItemWidth(viewport() - 32f)
+                pageItemHeight(height)
+                bouncesEnable(false)
+                defaultPageIndex(initialIndex)
+            }
+            event {
+                pageIndexDidChanged { payload ->
+                    val index = (payload as? JSONObject)?.optInt("index", initialIndex) ?: initialIndex
+                    if (index in photos.indices) state.pictureIndex = index
+                }
+            }
+            photos.forEachIndexed { index, item ->
+                View {
+                    photo({ item }, height, false, { "衣物照片 ${index + 1}" })
+                    if (open != null) event { click { open(index) } }
+                }
+            }
+        }
+        fun move(step: Int) {
+            val next = state.pictureIndex + step
+            if (next in photos.indices && pages?.scrollToPageIndex(next) == true) state.pictureIndex = next
+        }
+        View {
+            attr { flexDirectionRow(); alignItemsCenter(); justifyContentSpaceBetween(); minHeight(54f) }
+            View {
+                attr { width(56f) }
+                vif({ state.pictureIndex > 0 }) { action({ "‹" }, description = { "上一张" }) { move(-1) } }
+            }
+            label({ "照片 ${state.pictureIndex + 1} / ${photos.size}" }, 14f, bold = true, muted = true, number = true)
+            View {
+                attr { width(56f) }
+                vif({ state.pictureIndex < photos.lastIndex }) { action({ "›" }, description = { "下一张" }) { move(1) } }
+            }
+        }
     }
 
     /** 依序显示相册缩略图，操作仅作用于当前草稿中的选中照片。 */
@@ -711,11 +769,16 @@ internal class WardrobeUi(
     /** 按分组显示单一名称标签，选择标签后打开相应种类的管理页。 */
     private fun ViewContainer<*, *>.categories() {
         header({ "分类" }, back = false) { action({ "＋ 新增分组" }, primary = true) { state.categoryEditor() } }
+        error()
         scrolled {
-            error()
             each({ state.categories.filter { it.parentId == null } }) { parent ->
                 panel {
                     categoryGroupHeader(parent)
+                    row {
+                        action({ "添加种类" }, description = { "为${parent.name}添加种类" }) { state.categoryEditor(parent = parent.id) }
+                        action({ "编辑分组" }, description = { "编辑${parent.name}分组" }) { state.categoryEditor(parent) }
+                        action({ "删除分组" }, description = { "删除${parent.name}分组" }) { state.requestDeleteCategory(parent.id) }
+                    }
                     vif({ parent.id !in state.collapsedGroups }) {
                         row {
                             each({ state.categories.filter { it.parentId == parent.id } }) { child ->
@@ -731,7 +794,7 @@ internal class WardrobeUi(
         }
     }
 
-    /** 分组标题用于管理分组，旁边的箭头只控制此组标签的展开状态。 */
+    /** 分组标题标识当前分类卡，箭头展开或收起下属种类。 */
     private fun ViewContainer<*, *>.categoryGroupHeader(parent: Category) = View {
         attr { flexDirectionRow(); alignItemsCenter() }
         View {
@@ -740,7 +803,6 @@ internal class WardrobeUi(
                 accessibility(parent.name)
             }
             label({ parent.name }, 20f, heading = true)
-            event { click { state.categoryEditor(parent) } }
         }
         action(
             { if (parent.id in state.collapsedGroups) "▸" else "▾" },
@@ -767,7 +829,7 @@ internal class WardrobeUi(
             }
             if (editing) row {
                 if (group) action({ "＋ 新增种类" }) { state.categoryEditor(parent = state.categoryDraft.id) }
-                action({ "删除$type" }, action = state::requestDeleteCategory)
+                action({ "删除$type" }) { state.requestDeleteCategory() }
             }
         }
     }
@@ -952,15 +1014,20 @@ internal class WardrobeUi(
 
     /** 预览照片，可从草稿入口对当前照片进行移除或设封面。 */
     private fun ViewContainer<*, *>.photoViewer() {
-        header({ "照片 ${state.pictureIndex + 1} / ${state.photoList().size}" })
+        val editing = state.editingPhoto()
+        header({ if (editing) "照片 ${state.pictureIndex + 1} / ${state.photoList().size}" else "衣物照片" })
         scrolled {
+            if (!editing) {
+                savedPhotoPager(state.photoList(), 380f)
+                return@scrolled
+            }
             photo({ state.photoList().getOrNull(state.pictureIndex) }, 380f, false, { "衣物照片 ${state.pictureIndex + 1}" })
             space()
             row {
                 action({ "上一张" }) { if (state.pictureIndex > 0) state.pictureIndex-- }
                 action({ "下一张" }) { if (state.pictureIndex + 1 < state.photoList().size) state.pictureIndex++ }
             }
-            if (state.editingPhoto()) row {
+            row {
                 action({ "替换照片" }) {
                     state.photoList().getOrNull(state.pictureIndex)?.let { state.openPhotoMenu(it) }
                 }

@@ -450,9 +450,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         if (value.fromEditor) selectCategory(id) else go(Screen.CATEGORIES)
     }
 
-    /** 按当前分类 ID 核查子类和实际引用，再选择删除确认或迁移入口。 */
-    fun requestDeleteCategory() = execute(blocking = true) {
-        val category = categories.find { it.id == categoryDraft.id } ?: return@execute
+    /** 按指定或正在编辑的分类 ID 核查子类和引用，再提供确认或迁移入口。 */
+    fun requestDeleteCategory(id: Long? = categoryDraft.id) = execute(blocking = true) {
+        val category = categories.find { it.id == id } ?: return@execute
         if (categories.any { it.parentId == category.id }) throw WardrobeError("请先处理此分组下的二级种类。")
         val count = backend.categoryCount(category.id)
         managedCategoryCount = count

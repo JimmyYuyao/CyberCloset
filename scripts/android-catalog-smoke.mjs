@@ -168,9 +168,7 @@ async function verifyCatalog() {
 }
 
 async function addTopCategory(title) {
-  await tap('上装')
-  await find('管理分组')
-  await tap('＋ 新增种类')
+  await tap('为上装添加种类')
   await find('新增种类')
   await tap('分类名称')
   run('shell', 'input', 'text', title)
@@ -190,6 +188,8 @@ async function verifyCategories() {
   await find('展开上装')
   assert.equal((await nodes()).some(node => match(node, '衬衣')), false)
   await tap('展开上装')
+  await tap('删除上装分组')
+  await find('请先处理此分组下的二级种类。')
   await addTopCategory(original)
   const list = await nodes()
   assert.equal(list.filter(node => match(node, original) && node.includes('clickable="true"')).length, 1)
@@ -252,11 +252,49 @@ async function verifyCategories() {
   console.log('单标签、分组折叠、改名保留关联、取消和确认删除、迁移衣物均通过。')
 }
 
+async function verifyGroupControls() {
+  const title = `Group${name.slice(-7)}`
+  const renamed = `${title}Edit`
+  await tap('分类')
+  await tap('＋ 新增分组')
+  await find('新增分组')
+  await tap('分类名称')
+  run('shell', 'input', 'text', title)
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await tap('保存分类')
+  const reveal = async target => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const tree = await nodes()
+      if (tree.some(node => match(node, target))) return
+      run('shell', 'input', 'swipe', '490', '1320', '490', '550', '350')
+    }
+    throw new Error(`找不到分组操作「${target}」。`)
+  }
+  await reveal(`编辑${title}分组`)
+  await tap(`编辑${title}分组`)
+  await find('管理分组')
+  await tap('分类名称')
+  run('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
+  run('shell', 'input', 'text', 'Edit')
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await tap('保存分类')
+  await reveal(`删除${renamed}分组`)
+  await tap(`删除${renamed}分组`)
+  await find('删除分类？')
+  await tap('取消')
+  await find(renamed)
+  await tap(`删除${renamed}分组`)
+  await tap('确认删除分类')
+  assert.equal((await nodes()).some(node => match(node, renamed)), false)
+  console.log('一级分组的直接编辑、取消删除、确认删除通过。')
+}
+
 try {
   assert.ok(serial?.startsWith('emulator-'), '请显式传入测试模拟器序列号。本测试会创建并删除自己的样例档案。')
   launch()
   if (process.argv.includes('--categories-only')) {
     await verifyCategories()
+    await verifyGroupControls()
   } else {
     if (!process.argv.includes('--media-only')) await verifyCatalog()
     if (process.argv.includes('--media') || process.argv.includes('--media-only')) await verifyMedia()
