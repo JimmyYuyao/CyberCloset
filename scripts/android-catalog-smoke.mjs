@@ -25,10 +25,11 @@ function match(node, title) {
 }
 
 async function find(title, clickable = false, requireEnabled = false) {
+  const titles = Array.isArray(title) ? title : [title]
   let seen = []
   for (let attempt = 0; attempt < (requireEnabled ? 8 : 4); attempt++) {
     seen = await nodes()
-    const candidates = seen.filter(node => match(node, title) && (!requireEnabled || node.includes('enabled="true"')))
+    const candidates = seen.filter(node => titles.some(value => match(node, value)) && (!requireEnabled || node.includes('enabled="true"')))
     const node = clickable ? candidates.find(value => value.includes('clickable="true"')) ?? candidates[0] : candidates[0]
     if (node) return node
   }
@@ -50,7 +51,7 @@ function launch() {
 
 async function verifyMedia() {
   run('shell', 'pm', 'grant', app, 'android.permission.CAMERA')
-  await tap('＋ 添加衣物')
+  await tap(['添加第一件衣物', '＋ 添加衣物'])
   await tap('＋ 添加照片')
   await tap('拍照')
   await find('将衣物放在画面中央')
@@ -70,14 +71,31 @@ async function verifyMedia() {
   assert.match(focus, pickerWindow)
   run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
   await find('照片 1/5')
+  await tap('查看照片')
+  await find('设为封面')
+  await find('移除照片')
   await tap('‹ 返回')
-  await tap('放弃更改')
+  await find('照片 1/5')
+  const photoName = `${name}Photo`
+  await tap('衣物名称 *')
+  run('shell', 'input', 'text', photoName)
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await tap('种类 · 请选择种类')
+  await tap('衬衣')
+  await tap('保存衣物')
+  await find(photoName)
+  await find(`${photoName}的封面`)
+  await tap(photoName)
+  await tap('更多')
+  await tap('删除衣物')
+  await tap('确认删除')
   await find('我的衣柜')
-  console.log('App 内拍照、确认照片、系统选图入口与取消选图通过。')
+  assert.equal((await nodes()).some(node => match(node, photoName)), false)
+  console.log('App 内拍照、系统选图入口、照片预览、保存真实封面与清理档案通过。')
 }
 
 async function verifyCatalog() {
-  await tap('＋ 添加衣物')
+  await tap(['添加第一件衣物', '＋ 添加衣物'])
   await tap('衣物名称 *')
   run('shell', 'input', 'text', name)
   run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
@@ -86,6 +104,14 @@ async function verifyCatalog() {
   await tap('保存衣物')
   await find(name)
   console.log('录入和列表刷新通过。')
+
+  await tap('搜索名称')
+  run('shell', 'input', 'text', `Unmatched${name}`)
+  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await find('没有符合条件的衣物')
+  await tap('清除筛选')
+  await find(name)
+  console.log('无结果状态与清除条件通过。')
 
   await tap('搜索名称')
   run('shell', 'input', 'text', name.slice(-7))
@@ -105,23 +131,29 @@ async function verifyCatalog() {
   console.log('名称模糊查询、编辑及返回状态通过。')
 
   await tap('设置')
-  await tap('界面风格 · 简洁 ›')
-  await tap('哥特')
+  const themes = ['简洁', '可爱', '华丽欧式', '动漫', '哥特']
+  const settingsNodes = await nodes()
+  const originalTheme = themes.find(theme => settingsNodes.some(node => match(node, `界面风格 · ${theme} ›`)))
+  assert.ok(originalTheme, '无法读取当前主题')
+  const targetTheme = originalTheme === '哥特' ? '可爱' : '哥特'
+  await tap(`界面风格 · ${originalTheme} ›`)
+  await tap(targetTheme)
   await tap('应用风格')
-  await find('界面风格 · 哥特 ›')
+  await find(`界面风格 · ${targetTheme} ›`)
   launch()
   await find(editedName)
   await tap('设置')
-  await find('界面风格 · 哥特 ›')
-  await tap('界面风格 · 哥特 ›')
-  await tap('简洁')
+  await tap(`界面风格 · ${targetTheme} ›`)
+  await tap(originalTheme)
   await tap('应用风格')
   await tap('衣柜')
   await tap(editedName)
+  await tap('更多')
   await tap('删除衣物')
   await find('删除衣物？')
   await tap('取消')
   await find(editedName)
+  await tap('更多')
   await tap('删除衣物')
   await find('删除衣物？')
   await tap('确认删除')

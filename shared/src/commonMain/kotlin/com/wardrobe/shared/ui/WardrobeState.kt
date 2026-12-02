@@ -88,6 +88,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     var confirmation by pager.observable<Confirmation?>(null)
     var pictureIndex by pager.observable(0)
     var mediaMenu by pager.observable(false)
+    /** 详情页的删除等次要操作菜单是否打开。 */
+    var detailMenu by pager.observable(false)
     var colorStatus by pager.observable("")
         private set
     var homeOffset = 0f
@@ -138,6 +140,12 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun clearKeyword() {
         keyword("")
+        searchReset++
+    }
+
+    /** 同时清除关键词与筛选项，保留排序并重建搜索输入框。 */
+    fun clearSearch() {
+        updateFilter(CatalogFilter(sort = filter.sort))
         searchReset++
     }
 
@@ -335,6 +343,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun photoList(): List<GarmentPhoto> = if (returnFromPhoto == Screen.EDIT) draft?.garment?.photos.orEmpty() else selected?.photos.orEmpty()
 
+    /** 返回当前照片预览是否由可修改的草稿进入。 */
+    fun editingPhoto() = returnFromPhoto == Screen.EDIT
+
     fun deleteGarment() {
         val item = selected ?: return
         confirmation = Confirmation("删除衣物？", "删除「${item.name}」及其档案照片，此操作无法撤销。", "确认删除") {
@@ -380,12 +391,15 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         categoryCounts = categories.associate { it.id to backend.categoryCount(it.id) }
     }
 
-    fun go(target: Screen) { error = ""; screen = target }
+    /** 切换页面前关闭仅在当前详情页有效的操作菜单。 */
+    fun go(target: Screen) { error = ""; detailMenu = false; screen = target }
 
+    /** 优先关闭当前弹层，再按页面来源回退或处理未保存草稿。 */
     fun back() {
         if (busy) return
         if (confirmation != null) { confirmation = null; return }
         if (mediaMenu) { mediaMenu = false; return }
+        if (detailMenu) { detailMenu = false; return }
         when (screen) {
             Screen.HOME -> backend.close()
             Screen.DETAIL -> go(openedFrom)

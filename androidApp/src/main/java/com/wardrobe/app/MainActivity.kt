@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         permissionResult?.complete(granted)
     }
 
+    /** 建立存储和页面会话，并把系统字号比例传到 Kuikly 布局。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val photos = PhotoFiles(applicationContext)
@@ -77,7 +78,10 @@ class MainActivity : ComponentActivity() {
             override fun coreExecuteModeX() = KuiklyRenderCoreExecuteModeBase.JVM
         })
         setContentView(wardrobeView)
-        wardrobeView.onAttach("", WARDROBE_ROUTE, mapOf("session" to session))
+        wardrobeView.onAttach("", WARDROBE_ROUTE, mapOf(
+            "session" to session,
+            "fontScale" to resources.configuration.fontScale.toString(),
+        ))
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = wardrobeView.sendEvent("wardrobe-back", emptyMap())
         })

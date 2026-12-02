@@ -13,9 +13,11 @@ const val WARDROBE_ROUTE = "wardrobe"
 internal class WardrobePage : Pager() {
     private lateinit var state: WardrobeState
 
+    /** 读取宿主会话和系统字号比，创建本页的共享状态与界面。 */
     override fun body(): ViewBuilder {
         state = WardrobeState(wardrobeBackend(pageData.params.optString("session")), this)
-        val ui = WardrobeUi(state) { pageData.pageViewWidth }
+        val fontScale = pageData.params.optString("fontScale").toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val ui = WardrobeUi(state, fontScale) { pageData.pageViewWidth }
         state.start()
         return { ui.render(this) }
     }

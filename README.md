@@ -11,13 +11,15 @@ CyberCloset 是基于 Kuikly 和 Kotlin Multiplatform 的个人衣柜应用。An
 
 首版资料保存在 `wardrobe-catalog` 归档中。[需求提案及四份验收规格](openspec/changes/archive/2026-12-02-wardrobe-catalog/proposal.md) · [软件架构设计](openspec/changes/archive/2026-12-02-wardrobe-catalog/system-design-review.md) · [界面设计](openspec/changes/archive/2026-12-02-wardrobe-catalog/ui-design-review.md)
 
+新版包含照片网格、空衣柜引导及更清晰的底部操作。[新版界面设计与原始素材](openspec/changes/archive/2026-12-02-wardrobe-visual-redesign/ui-design-review.md) · [雷电验收记录](openspec/changes/archive/2026-12-02-wardrobe-visual-redesign/integration-test.md)
+
 ## 开始使用
 
-1. 在「衣柜」点「＋ 添加衣物」。填写名称和种类即可保存，其他字段可随时补录。
-2. 点「添加照片」后选择 App 内拍照或系统相册。第一张默认为封面，每件最多五张。识别出的颜色可手动调整。
-3. 在首页输入部分名称，或打开筛选面板组合种类、日期、总价和颜色。尾款待补录的衣物没有可筛选总价。
+1. 空衣柜请选择「添加第一件衣物」。录入后从照片网格浏览档案，继续录入可点底栏上方的「＋ 添加衣物」。名称和种类是必填项，其他字段可随时补录。
+2. 点「添加照片」后选择 App 内拍照或系统相册。第一张默认为封面，每件最多五张。点草稿缩略图可设置封面或移除照片，识别出的颜色可手动调整。
+3. 在首页输入部分名称，或打开筛选面板组合种类、日期、总价和颜色。没有匹配项时可点「清除筛选」返回完整列表。尾款待补录的衣物没有可筛选总价。
 4. 在「分类」新增分组或种类、改名和删除。删除仍有关联衣物的种类时先选接收分类。
-5. 在「设置 → 界面风格」预览并应用主题。档案及照片保存在本机应用数据中，卸载前请留意系统会移除这些应用数据。
+5. 在「设置 → 界面风格」使用同一张示例照片预览并应用主题。档案及照片保存在本机应用数据中，卸载时系统会移除这些数据。
 
 ## 开发环境
 

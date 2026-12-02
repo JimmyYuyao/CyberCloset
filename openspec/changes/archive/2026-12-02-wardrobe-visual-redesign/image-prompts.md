@@ -1,0 +1,21 @@
+# ImageGen 素材生成记录
+
+生成方式为内置 ImageGen。三个输出分别独立生成，全部为不透明 PNG。原始文件复制到当前变更的 `assets/` 目录。
+
+## wardrobe-ui-concept.png
+
+```text
+Use case: ui-mockup. Create a polished, practical high-fidelity Android design presentation for CyberCloset, a Chinese personal wardrobe inventory app. Landscape wide artboard, 3 front-facing flat smartphone screen canvases side by side at matching scale, all screens complete in frame. No hand, perspective, or physical phone bezels. Outer background a muted warm pale taupe. Product art direction is the quiet warmth of a high-end editorial closet catalog: ivory canvas #F7F4EE, white or ivory surfaces, almost black forest-brown text #24251F, deep pine olive #344634 as primary, terracotta used only sparingly, crisp 1px warm hairline, mobile sans with beautifully typeset exact Simplified Chinese. Strong hierarchy and useful whitespace, nuanced warm linen garment photography, shape and spacing fit Android. Make it look like three real, compact, buildable premium product screens, with precise alignment and text vertically centered in controls without clipping. Design for narrow phones, breathing room, modest rounded corners; no gradient, glass, embossed neon, excess labels, watermarks, fake brand stickers, or web-dashboard grids. Screen 1 left: filled wardrobe home, title “我的衣柜”, search field “搜索衣物”, horizontal controls “筛选” and “最近更新”, two-column photo-led wardrobe grid with white linen shirt and ink navy skirt on neutral surfaces, small names “亚麻衬衣” and “深色长裙”, solid deep olive add button “添加衣物” above an Android bottom navigation of 3 separated outline icons with labels “衣柜”, “分类”, “设置”. Screen 2 center: first-run empty wardrobe on the same navigation and search system, with a generous but contained editorial photo of a nearly empty matte oak wardrobe and three simple hangers with one softly draped ecru shirt, a short heading “衣柜还是空的”, one dark olive “添加第一件衣物” button, generous whitespace, no fake clothing cards. Screen 3 right: add-garment screen titled “添加衣物”, neat upload area labeled “添加照片” with existing photo and add affordance, compact stacked clearly readable fields “衣物名称”, “种类”, “购入日期”, “价格”, “颜色”, partial lower form area permitted inside scroll, and a bottom safe-area fixed olive “保存衣物” bar. Use legible visible Chinese text only from this prompt, avoid adding filler text. Show restrained placeholder/dummy photo only where specified. This is a design review board, 3 screens, no title or additional text outside the screens.
+```
+
+## wardrobe-empty.png
+
+```text
+Use case: photorealistic-natural. Standalone production raster image for the first-run empty state of an elegant Chinese personal wardrobe Android app. An intimate editorial interior photograph of a nearly empty compact wardrobe niche, front elevation; matte light honey oak sides, milky warm linen interior, slender dark brass clothing rail, three simple separated natural wooden hangers, one airy ivory cotton shirt alone gently draped on one hanger, clear empty negative space dominates the rest. Soft daylight from the left, believable fabric detail, quietly domestic and premium, neutral warm off-white/olive-tinted shades, subdued rather than yellow. Landscape image about 4:3, whole central subject comfortably inside middle 76% of frame so it works cropped to a shallow mobile card. No people, no labels, no typography, no UI, no brand, no prices, no watermark, no other garments, no stacks of objects. Full-bleed photo reaching all edges.
+```
+
+## linen-shirt-sample.png
+
+```text
+Use case: photorealistic-natural. Standalone editorial product photograph for a sample garment card in a personal wardrobe mobile app. A single unbranded natural off-white linen button-up shirt on an understated smooth oak hanger hanging against warm light putty plaster, full shirt and sleeves visible with margin, simple spread collar, shell buttons, subtle wrinkles and measured fabric texture. Diffused side daylight and soft real shadow, neutral warm whites with pleasing tonal separation. Portrait 4:5 visual composition for a wardrobe card; no hands, no model, no lettering, no words, no UI, no price tags, no brand, no watermark, no frames and no other objects. Flat camera perspective, image is full bleed and ready for use independently.
+```

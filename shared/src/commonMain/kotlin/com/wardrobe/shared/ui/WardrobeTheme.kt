@@ -1,12 +1,13 @@
 package com.wardrobe.shared.ui
 
+/** 五套外观共用颜色语义与既有持久化标识。 */
 internal enum class WardrobeTheme(
     val id: String, val title: String, val background: Long, val card: Long, val text: Long,
     val muted: Long, val accent: Long, val edge: Long, val radius: Float, val description: String,
 ) {
-    SIMPLE("simple", "简洁", 0xFFF6F7F9, 0xFFFFFFFF, 0xFF18212C, 0xFF4A5565, 0xFF274659, 0xFFD8DDE3, 12f, "冷灰底色 · 细线分隔"),
-    CUTE("cute", "可爱", 0xFFFFF2F6, 0xFFFFFBFC, 0xFF432337, 0xFF71445E, 0xFFA63066, 0xFFECC0D3, 22f, "柔粉底色 · 圆润卡片"),
-    EUROPE("europe", "华丽欧式", 0xFFFBF4E5, 0xFFFFFAF0, 0xFF382617, 0xFF664E34, 0xFF754220, 0xFFB89459, 8f, "暖奶油底色 · 金棕边框"),
-    ANIME("anime", "动漫", 0xFFF0F4FF, 0xFFFFFFFF, 0xFF19234C, 0xFF43517A, 0xFF394EAA, 0xFF5268C3, 14f, "蓝白底色 · 漫画轮廓"),
-    GOTHIC("gothic", "哥特", 0xFF17131C, 0xFF241D2B, 0xFFF4ECF7, 0xFFCBB9D1, 0xFF71305E, 0xFF785B80, 6f, "暗紫底色 · 深色边框"),
+    SIMPLE("simple", "简洁", 0xFFF7F4EE, 0xFFFFFCF7, 0xFF24251F, 0xFF5B5D52, 0xFF344634, 0xFFDCD8CC, 14f, "暖白与深橄榄"),
+    CUTE("cute", "可爱", 0xFFFFF1F5, 0xFFFFF9FB, 0xFF35232B, 0xFF6A4958, 0xFF8B365A, 0xFFECC0D3, 22f, "草莓色与圆润卡片"),
+    EUROPE("europe", "华丽欧式", 0xFFF5EEDF, 0xFFFFFAEF, 0xFF33251E, 0xFF66523E, 0xFF654722, 0xFFB89459, 8f, "羊皮纸色与金棕细线"),
+    ANIME("anime", "动漫", 0xFFEEF2FC, 0xFFFDFEFF, 0xFF1F2544, 0xFF475373, 0xFF364987, 0xFF798BC3, 14f, "钴蓝描边与漫画轮廓"),
+    GOTHIC("gothic", "哥特", 0xFF19161C, 0xFF25212B, 0xFFF5EDF3, 0xFFD3C3D2, 0xFF713C59, 0xFF785B80, 6f, "暗紫与酒红"),
 }

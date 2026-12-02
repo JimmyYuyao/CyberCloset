@@ -14,7 +14,13 @@ import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
 import com.wardrobe.shared.catalog.*
 
-internal class WardrobeUi(private val state: WardrobeState, private val viewport: () -> Float) {
+/** 使用页面可用宽度及宿主字号比例绘制衣柜。 */
+internal class WardrobeUi(
+    private val state: WardrobeState,
+    private val fontScale: Float,
+    private val viewport: () -> Float,
+) {
+    /** 将当前页面、导航与弹层挂到同一个 Kuikly 容器。 */
     fun render(root: ViewContainer<*, *>) = with(root) {
         View {
             attr {
@@ -36,6 +42,7 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
             vif({ state.screen == Screen.THEMES }) { themes() }
             vif({ state.screen == Screen.PHOTO }) { photoViewer() }
             vif({ state.screen in listOf(Screen.HOME, Screen.CATEGORIES, Screen.SETTINGS) }) { tabBar() }
+            vif({ state.detailMenu }) { detailOptions() }
             vif({ state.confirmation != null }) { confirmation() }
             vif({ state.mediaMenu }) { mediaOptions() }
         }
@@ -51,11 +58,20 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         content()
     }
 
-    private fun ViewContainer<*, *>.label(value: () -> String, size: Float = 16f, bold: Boolean = false, muted: Boolean = false) = Text {
+    /** 使用可换行的系统字号，必要时居中显示说明文字。 */
+    private fun ViewContainer<*, *>.label(
+        value: () -> String,
+        size: Float = 16f,
+        bold: Boolean = false,
+        muted: Boolean = false,
+        centered: Boolean = false,
+    ) = Text {
         attr {
             text(value())
             accessibility(value())
-            fontSize(size)
+            fontSize(size * fontScale, false); useDpFontSizeDim()
+            lineHeight(size * fontScale * 1.45f)
+            if (centered) textAlignCenter()
             color(Color(if (muted) state.theme.muted else state.theme.text))
             if (bold) fontWeightBold()
         }
@@ -67,18 +83,25 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         vfor({ ObservableList(items().toMutableList()) }) { item -> content(item) }
     }
 
+    /** 让文字行盒及对称内边距共同决定按钮高度，保留最小触控范围。 */
     private fun ViewContainer<*, *>.action(
         title: () -> String,
         primary: Boolean = false,
         active: () -> Boolean = { false },
         appearance: WardrobeTheme? = null,
+        fullWidth: Boolean = false,
         action: () -> Unit,
     ) = View {
+        val textSize = (if (primary) 16f else 14f) * fontScale
+        val textLine = textSize * 1.45f
+        val vertical = (((if (primary) 52f else 48f) - textLine) / 2f).coerceAtLeast(8f)
         attr {
             val theme = appearance ?: state.theme
             val filled = primary || active()
-            minHeight(48f); minWidth(48f); marginRight(6f); marginBottom(4f)
-            padding(10f); justifyContentCenter(); alignItemsCenter()
+            flexDirectionColumn(); alignItemsCenter()
+            minHeight(if (primary) 52f else 48f); minWidth(48f); maxWidth(viewport() - 32f)
+            if (!fullWidth) { marginRight(8f); marginBottom(6f) }
+            paddingLeft(12f); paddingRight(12f); paddingTop(vertical); paddingBottom(vertical)
             borderRadius(theme.radius)
             backgroundColor(Color(if (filled) theme.accent else theme.card))
             border(Border(1f, BorderStyle.SOLID, Color(if (filled) theme.accent else theme.edge)))
@@ -87,45 +110,56 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         Text {
             attr {
                 val theme = appearance ?: state.theme
-                text(title()); fontSize(14f); fontWeightMedium()
+                text(title()); fontSize(textSize, false); useDpFontSizeDim(); lineHeight(textLine); fontWeightMedium()
+                textAlignCenter()
                 color(Color(if (primary || active()) 0xFFFFFFFF else theme.text))
             }
         }
         event { click { action() } }
     }
 
+    /** 输入值只在创建时回填，编辑中由原生输入框维护光标和选区。 */
     private fun ViewContainer<*, *>.input(
         title: String,
         value: () -> String,
         placeholder: String = "",
+        showTitle: Boolean = true,
         change: (String) -> Unit,
     ) = View {
         val initial = value()
         attr { flexDirectionColumn(); marginBottom(12f) }
-        label({ title }, 14f, bold = true)
+        if (showTitle) label({ title }, 14f, bold = true)
         View {
             attr {
-                marginTop(5f); paddingLeft(11f); paddingRight(11f)
+                if (showTitle) marginTop(5f)
+                flexDirectionRow(); alignItemsCenter(); paddingLeft(12f); paddingRight(12f)
                 backgroundColor(Color(state.theme.card)); borderRadius(state.theme.radius)
                 border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge)))
             }
+            if (!showTitle) {
+                icon("search", 20f) { state.theme.muted }
+                View { attr { width(8f) } }
+            }
             Input {
                 attr {
-                    height(48f); text(initial); placeholder(placeholder); accessibility(title)
-                    fontSize(16f); color(Color(state.theme.text)); placeholderColor(Color(state.theme.muted))
+                    flex(1f); height(maxOf(48f, 26f * fontScale + 16f))
+                    text(initial); placeholder(placeholder); accessibility(title)
+                    fontSize(16f * fontScale, false); useDpFontSizeDim()
+                    color(Color(state.theme.text)); placeholderColor(Color(state.theme.muted))
                 }
                 event { textDidChange { change(it.text) } }
             }
         }
     }
 
+    /** 页标题与操作在窄屏或大字下可自然换行。 */
     private fun ViewContainer<*, *>.header(title: () -> String, back: Boolean = true, extra: ViewContainer<*, *>.() -> Unit = {}) = View {
         attr {
-            flexDirectionRow(); alignItemsCenter(); justifyContentSpaceBetween()
-            paddingLeft(16f); paddingRight(16f); paddingTop(10f); paddingBottom(8f)
+            flexDirectionRow(); alignItemsCenter(); flexWrapWrap(); justifyContentSpaceBetween()
+            paddingLeft(16f); paddingRight(16f); paddingTop(12f); paddingBottom(8f)
         }
         if (back) action({ "‹ 返回" }, action = state::back)
-        label(title, 23f, bold = true)
+        label(title, 25f, bold = true)
         extra()
     }
 
@@ -146,11 +180,44 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         }
     }
 
+    /** 加载内置线条图标并以当前主题文字色描绘。 */
+    private fun ViewContainer<*, *>.icon(name: String, size: Float = 22f, tint: () -> Long) = Image {
+        attr { size(size, size); src("wardrobe://$name"); tintColor(Color(tint())); resizeContain() }
+    }
+
+    /** 让三个导航目标等宽排列，并为选中图标提供可辨识的底形。 */
     private fun ViewContainer<*, *>.tabBar() = View {
-        attr { flexDirectionRow(); justifyContentSpaceAround(); padding(7f); backgroundColor(Color(state.theme.card)) }
-        for ((tab, title) in listOf(Screen.HOME to "衣柜", Screen.CATEGORIES to "分类", Screen.SETTINGS to "设置")) {
-            action({ title }, active = { state.screen == tab }) { state.tab(tab) }
+        attr { flexDirectionRow(); paddingLeft(12f); paddingRight(12f); paddingTop(5f); paddingBottom(5f); backgroundColor(Color(state.theme.card)) }
+        for ((tab, title, symbol) in listOf(
+            Triple(Screen.HOME, "衣柜", "closet"),
+            Triple(Screen.CATEGORIES, "分类", "categories"),
+            Triple(Screen.SETTINGS, "设置", "settings"),
+        )) View {
+            attr {
+                flex(1f); flexDirectionColumn(); alignItemsCenter(); minHeight(48f)
+                paddingTop(3f); paddingBottom(3f); accessibility(title)
+            }
+            View {
+                attr {
+                    width(52f); height(29f); allCenter(); borderRadius(16f)
+                    backgroundColor(Color(if (state.screen == tab) state.theme.accent else state.theme.card))
+                }
+                icon(symbol, 20f) { if (state.screen == tab) 0xFFFFFFFF else state.theme.muted }
+            }
+            Text {
+                attr {
+                    text(title); fontSize(14f * fontScale, false); useDpFontSizeDim(); lineHeight(21f * fontScale)
+                    color(Color(if (state.screen == tab) state.theme.text else state.theme.muted))
+                }
+            }
+            event { click { state.tab(tab) } }
         }
+    }
+
+    /** 固定底部主要操作，主体滚动区在输入法出现时让出高度。 */
+    private fun ViewContainer<*, *>.footer(title: () -> String, action: () -> Unit) = View {
+        attr { flexDirectionColumn(); paddingLeft(16f); paddingRight(16f); paddingTop(8f); paddingBottom(8f); backgroundColor(Color(state.theme.card)) }
+        action(title, primary = true, fullWidth = true, action = action)
     }
 
     private fun ViewContainer<*, *>.error() = vif({ state.error.isNotEmpty() }) {
@@ -160,12 +227,16 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         }
     }
 
+    /** 空衣柜承担首次录入引导，筛选无结果时仍保留日常添加入口。 */
+    private fun firstUse() = !state.loading && !state.queryFailed && state.garments.isEmpty() &&
+        state.filter.activeFacets == 0 && state.filter.keyword.isBlank()
+
+    /** 将搜索和筛选置于可滚动内容顶部，主要操作固定在底部导航上方。 */
     private fun ViewContainer<*, *>.home() {
-        header({ "我的衣柜" }, back = false) { action({ "＋ 添加衣物" }, primary = true) { state.editor() } }
-        View {
-            attr { flexDirectionColumn(); paddingLeft(16f); paddingRight(16f) }
+        header({ "我的衣柜" }, back = false)
+        scrolled(restoreHome = true) {
             each({ listOf(state.searchReset) }) { _ ->
-                input("搜索名称", { state.filter.keyword }, "例如 衬衣") { state.keyword(it) }
+                input("搜索名称", { state.filter.keyword }, "搜索衣物名称", showTitle = false) { state.keyword(it) }
             }
             row {
                 action({ "筛选${if (state.filter.activeFacets > 0) " ${state.filter.activeFacets}" else ""}" }) { state.filterPage() }
@@ -186,51 +257,101 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
                     action({ "价格 ×" }) { state.updateFilter(state.filter.copy(priceFrom = null, priceTo = null)) }
                 }
             }
-        }
-        scrolled(restoreHome = true) {
             error()
-            label({ if (state.loading) "正在更新衣柜…" else "${state.resultCount} 件衣物" }, 14f, muted = true)
-            space(8f)
-            vif({ state.queryFailed }) { action({ "加载失败，重试" }) { state.start() } }
-            vif({ !state.loading && !state.queryFailed && state.garments.isEmpty() }) {
-                space(26f)
-                label({ if (state.filter.activeFacets + state.filter.keyword.length == 0) "还没有衣物" else "没有符合条件的衣物" }, 19f, bold = true)
+            vif({ state.queryFailed }) {
+                space()
+                label({ "衣柜加载失败" }, 18f, bold = true)
+                action({ "重试" }) { state.start() }
+            }
+            vif({ state.loading && state.garments.isEmpty() }) {
+                space()
+                label({ "正在加载衣柜…" }, 14f, muted = true)
+            }
+            vif({ firstUse() }) { emptyCloset() }
+            vif({ !state.loading && !state.queryFailed && state.garments.isEmpty() && !firstUse() }) {
+                space(24f)
+                label({ "没有符合条件的衣物" }, 20f, bold = true)
+                space(6f)
+                label({ "试试缩短关键词，或清除筛选条件。" }, muted = true)
+                space()
+                action({ "清除筛选" }) { state.clearSearch() }
+            }
+            vif({ state.garments.isNotEmpty() }) {
+                space(8f)
+                label({ "${state.resultCount} 件衣物" }, 14f, muted = true)
                 space(10f)
-                vif({ state.filter.activeFacets == 0 && state.filter.keyword.isBlank() }) {
-                    action({ "添加第一件衣物" }, primary = true) { state.editor() }
+                val columns = if (viewport() < 345f || fontScale >= 1.3f) 1 else if (viewport() > 650f) 3 else 2
+                val cardWidth = (viewport() - 32f - 12f * (columns - 1)) / columns
+                each({ state.garments.chunked(columns) }) { items ->
+                    View {
+                        attr { flexDirectionRow(); alignItemsStretch(); marginBottom(12f) }
+                        for ((index, item) in items.withIndex()) {
+                            if (index > 0) View { attr { width(12f) } }
+                            garmentCard(item, cardWidth)
+                        }
+                    }
                 }
-                vif({ state.filter.activeFacets > 0 }) {
-                    action({ "重置筛选" }) { state.updateFilter(CatalogFilter(keyword = state.filter.keyword, sort = state.filter.sort)) }
+                vif({ !state.loading && !state.queryFailed && state.garments.size < state.resultCount }) {
+                    action({ "加载更多" }) { state.refresh(more = true) }
                 }
             }
-            each({ state.garments.chunked(if (viewport() < 345f) 1 else if (viewport() > 650f) 3 else 2) }) { items ->
-                row { for (item in items) garmentCard(item) }
+        }
+        vif({ !firstUse() && (!state.loading || state.garments.isNotEmpty()) }) { footer({ "＋ 添加衣物" }) { state.editor() } }
+    }
+
+    /** 内置图片作为装饰，首次录入入口不依赖图片的加载结果。 */
+    private fun ViewContainer<*, *>.emptyCloset() = View {
+        attr {
+            flexDirectionColumn(); marginTop(12f); paddingBottom(16f)
+            borderRadius(state.theme.radius + 4f); backgroundColor(Color(state.theme.card))
+            border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge))); overflow(true)
+        }
+        Image {
+            attr {
+                val imageLimit = if (fontScale >= 1.3f) 132f else 260f
+                width(viewport() - 32f); height(((viewport() - 32f) * 0.62f).coerceAtMost(imageLimit))
+                src("wardrobe://empty"); resizeCover()
             }
-            vif({ !state.loading && !state.queryFailed && state.garments.size < state.resultCount }) {
-                action({ "加载更多" }) { state.refresh(more = true) }
-            }
+        }
+        View {
+            attr { flexDirectionColumn(); padding(16f); alignItemsCenter() }
+            label({ "衣柜还是空的" }, 24f, bold = true, centered = true)
+            space(5f)
+            label({ "拍照或从相册选择，收好你的第一件衣物。" }, 14f, muted = true, centered = true)
+        }
+        View {
+            attr { paddingLeft(16f); paddingRight(16f) }
+            action({ "添加第一件衣物" }, primary = true, fullWidth = true) { state.editor() }
         }
     }
 
-    private fun ViewContainer<*, *>.garmentCard(item: Garment) = View {
-        val columns = if (viewport() < 345f) 1 else if (viewport() > 650f) 3 else 2
-        val width = (viewport() - 32f - 8f * columns) / columns
+    /** 为实际档案显示封面和基础信息，点击进入对应存储记录。 */
+    private fun ViewContainer<*, *>.garmentCard(item: Garment, width: Float) = View {
         attr {
-            width(width); marginRight(8f); marginBottom(10f); padding(8f)
+            width(width); flexDirectionColumn(); overflow(true)
             borderRadius(state.theme.radius); backgroundColor(Color(state.theme.card))
             border(Border(if (state.theme in listOf(WardrobeTheme.EUROPE, WardrobeTheme.ANIME)) 2f else 1f, BorderStyle.SOLID, Color(state.theme.edge)))
         }
-        photo({ item.photos.firstOrNull() }, (width - 16f) * 1.25f, true, { "${item.name}的封面" })
-        space(6f)
-        label({ item.name }, 16f, bold = true)
-        label({ state.categoryPath(item.categoryId) + (item.rating?.let { " · ${it}星" } ?: "") }, 13f, muted = true)
-        label({ item.price.total?.let(::moneyLabel) ?: if (item.price.mode == PriceMode.SPLIT) "总价待补录" else "价格未记录" }, 14f)
+        photo({ item.photos.firstOrNull() }, (width * 1.25f).coerceAtMost(380f), true, { "${item.name}的封面" })
+        View {
+            attr { flexDirectionColumn(); padding(10f) }
+            label({ item.name }, 16f, bold = true)
+            label({ state.categoryPath(item.categoryId) + (item.rating?.let { " · ${it}星" } ?: "") }, 14f, muted = true)
+            space(4f)
+            label({ item.price.total?.let(::moneyLabel) ?: if (item.price.mode == PriceMode.SPLIT) "总价待补录" else "价格未记录" }, 14f, bold = true)
+        }
         event { click { state.detail(item.id) } }
     }
 
+    /** 显示衣物原图或缩略图，保留同尺寸的无图占位。 */
     private fun ViewContainer<*, *>.photo(get: () -> GarmentPhoto?, size: Float, thumb: Boolean, alt: () -> String) = View {
         attr { height(size); backgroundColor(Color(state.theme.background)); borderRadius(state.theme.radius); justifyContentCenter(); alignItemsCenter() }
-        label({ "无照片" }, 14f, muted = true)
+        column {
+            attr { alignItemsCenter() }
+            icon("closet", 28f) { state.theme.muted }
+            space(4f)
+            label({ "无照片" }, 14f, muted = true)
+        }
         vif({ get() != null }) {
             Image {
                 attr {
@@ -244,8 +365,9 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         }
     }
 
+    /** 详情把常用编辑与删除确认分开，保留照片查看与购入记录。 */
     private fun ViewContainer<*, *>.detail() {
-        header({ "衣物详情" }) { action({ "编辑" }) { state.selected?.let { state.editor(it) } } }
+        header({ "衣物详情" }) { action({ "更多" }) { state.detailMenu = true } }
         scrolled {
             error()
             val item = state.selected ?: return@scrolled
@@ -257,18 +379,33 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
                 for (index in item.photos.indices) action({ "照片 ${index + 1}" }, active = { state.pictureIndex == index }) { state.pictureIndex = index }
             }
             space()
-            label({ item.name }, 26f, bold = true)
+            label({ item.name }, 28f, bold = true)
             label({ state.categoryPath(item.categoryId) }, muted = true)
-            space()
-            field("购入日期", item.purchasedOn ?: "未记录")
-            field("价格", item.price.description())
-            if (item.price.mode == PriceMode.SPLIT) field("总价", item.price.total?.let(::moneyLabel) ?: "总价待补录")
-            field("颜色", item.colors.joinToString("、") { it.color.label }.ifEmpty { "未记录" })
-            field("喜爱程度", item.rating?.let { "${it} 星" } ?: "未评分")
-            field("备注", item.notes.ifBlank { "未记录" })
-            space()
-            action({ "删除衣物" }) { state.deleteGarment() }
+            space(16f)
+            panel {
+                label({ "购入记录" }, 18f, bold = true)
+                space(8f)
+                field("购入日期", item.purchasedOn ?: "未记录")
+                field("价格", item.price.description())
+                if (item.price.mode == PriceMode.SPLIT) field("总价", item.price.total?.let(::moneyLabel) ?: "总价待补录")
+            }
+            panel {
+                field("颜色", item.colors.joinToString("、") { it.color.label }.ifEmpty { "未记录" })
+                field("喜爱程度", item.rating?.let { "${it} 星" } ?: "未评分")
+                field("备注", item.notes.ifBlank { "未记录" })
+            }
         }
+        footer({ "编辑" }) { state.selected?.let { state.editor(it) } }
+    }
+
+    /** 用同一主题卡面形成可辨识的内容分区。 */
+    private fun ViewContainer<*, *>.panel(content: ViewContainer<*, *>.() -> Unit) = View {
+        attr {
+            flexDirectionColumn(); padding(14f); marginBottom(14f); borderRadius(state.theme.radius)
+            backgroundColor(Color(state.theme.card))
+            border(Border(if (state.theme in listOf(WardrobeTheme.EUROPE, WardrobeTheme.ANIME)) 2f else 1f, BorderStyle.SOLID, Color(state.theme.edge)))
+        }
+        content()
     }
 
     private fun ViewContainer<*, *>.field(title: String, value: String) = column {
@@ -277,34 +414,45 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         space(8f)
     }
 
+    /** 优先提供照片和必填项，其余字段随表单滚动，保存操作常驻。 */
     private fun ViewContainer<*, *>.editor() {
         header({ if (state.draft?.garment?.id == 0L) "添加衣物" else "编辑衣物" })
-        error()
         scrolled {
-            label({ "照片 ${state.draft?.garment?.photos?.size ?: 0}/5" }, 18f, bold = true)
-            row { action({ "＋ 添加照片" }) { if (!state.busy && (state.draft?.garment?.photos?.size ?: 0) < 5) state.mediaMenu = true } }
-            each({ state.draft?.garment?.photos.orEmpty() }) { item ->
-                row {
-                    View {
-                        attr { width(52f); height(52f); marginRight(8f) }
-                        photo({ item }, 52f, true, { "衣物草稿照片" })
+            panel {
+                label({ "照片 ${state.draft?.garment?.photos?.size ?: 0}/5" }, 18f, bold = true)
+                space(8f)
+                vif({ (state.draft?.garment?.photos?.size ?: 0) < 5 }) {
+                    action({ "＋ 添加照片" }, fullWidth = true) { if (!state.busy) state.mediaMenu = true }
+                }
+                vif({ state.draft?.garment?.photos?.isNotEmpty() == true }) {
+                    space(8f)
+                    Scroller {
+                        attr { flexDirectionRow(); height(80f); bouncesEnable(false) }
+                        each({ state.draft?.garment?.photos.orEmpty() }) { item ->
+                            View {
+                                attr { width(72f); height(80f); marginRight(8f); accessibility("查看照片") }
+                                photo({ item }, 80f, true, { "衣物草稿照片" })
+                                event {
+                                    click {
+                                        val index = state.draft?.garment?.photos?.indexOf(item) ?: -1
+                                        if (index >= 0) state.photoPage(index)
+                                    }
+                                }
+                            }
+                        }
                     }
-                    action({ if (state.draft?.garment?.photos?.firstOrNull() == item) "查看封面" else "查看照片" }) {
-                        val index = state.draft?.garment?.photos?.indexOf(item) ?: -1
-                        if (index >= 0) state.photoPage(index)
-                    }
-                    action({ "设为封面" }) { state.editPhoto(item, false) }
-                    action({ "移除照片" }) { state.editPhoto(item, true) }
                 }
             }
-            space(8f)
             input("衣物名称 *", { state.draft?.garment?.name.orEmpty() }, "例如 雾蓝长裙") { text -> state.updateGarment { it.copy(name = text) } }
-            row { action({ "种类 · ${state.categoryPath(state.draft?.garment?.categoryId ?: 0)}" }) { state.go(Screen.PICK_CATEGORY) } }
+            action({ "种类 · ${state.categoryPath(state.draft?.garment?.categoryId ?: 0)}" }, fullWidth = true) { state.go(Screen.PICK_CATEGORY) }
+            space(12f)
             row {
                 action({ "购入日期 · ${state.draft?.garment?.purchasedOn ?: "未填写"}" }) { state.draftDate() }
                 vif({ state.draft?.garment?.purchasedOn != null }) { action({ "清除日期" }) { state.updateGarment { it.copy(purchasedOn = null) } } }
             }
+            space(12f)
             label({ "价格" }, 18f, bold = true)
+            space(6f)
             row {
                 for (mode in PriceMode.entries) action({ mode.label }, active = { state.draft?.garment?.price?.mode == mode }) {
                     state.updateGarment { it.copy(price = Price(mode)) }
@@ -325,7 +473,7 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
                     total?.let { "总价 ${moneyLabel(it)}" } ?: "总价待补录"
                 }, 14f, muted = true)
             }
-            space(8f)
+            space(14f)
             label({ "颜色" }, 18f, bold = true)
             label({ state.draft?.garment?.colors.orEmpty().joinToString("、") { it.color.label }.ifEmpty { "未记录" } }, 14f)
             vif({ state.colorStatus.isNotBlank() }) { label({ state.colorStatus }, 14f, muted = true) }
@@ -339,7 +487,8 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
             vif({ state.draft?.garment?.rating != null }) { action({ "清除评分" }) { state.updateGarment { it.copy(rating = null) } } }
             input("备注", { state.draft?.garment?.notes.orEmpty() }, "可记录穿搭或保养信息") { text -> state.updateGarment { it.copy(notes = text) } }
         }
-        View { attr { padding(12f) }; action({ if (state.busy) "处理中…" else "保存衣物" }, primary = true) { state.save() } }
+        error()
+        footer({ if (state.busy) "处理中…" else "保存衣物" }) { state.save() }
     }
 
     private fun ViewContainer<*, *>.pickCategory() {
@@ -361,12 +510,13 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         }
     }
 
+    /** 分组可收起，分类浏览、改名和删除沿用既有操作。 */
     private fun ViewContainer<*, *>.categories() {
         header({ "分类" }, back = false) { action({ "＋ 新增分组" }, primary = true) { state.categoryEditor() } }
         scrolled {
             error()
             each({ state.categories.filter { it.parentId == null } }) { parent ->
-                column {
+                panel {
                     row {
                         action({ "${parent.name} · ${state.categoryCounts[parent.id] ?: 0} 件 ${if (parent.id in state.collapsedGroups) "▸" else "▾"}" }) { state.changeGroup(parent.id) }
                         action({ "改名 ${parent.name}" }) { state.categoryEditor(parent) }
@@ -382,7 +532,6 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
                         }
                         action({ "＋ 新增${parent.name}种类" }) { state.categoryEditor(parent = parent.id) }
                     }
-                    space()
                 }
             }
         }
@@ -419,18 +568,22 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         }
     }
 
+    /** 按种类、日期、价格和颜色排列筛选，底部保留重置和应用。 */
     private fun ViewContainer<*, *>.filters() {
         header({ "筛选" })
         error()
         scrolled {
-            label({ "种类" }, 18f, bold = true)
-            each({ state.categories.filter { it.parentId == null } }) { parent ->
-                column {
-                    row {
-                        action({ parent.name }, active = { parent.id in state.filterDraft.categoryIds }) { state.toggleFilterCategory(parent) }
-                        each({ state.categories.filter { it.parentId == parent.id } }) { child ->
-                            action({ child.name }, active = { child.id in state.filterDraft.categoryIds || parent.id in state.filterDraft.categoryIds }) {
-                                state.toggleFilterCategory(child)
+            panel {
+                label({ "种类" }, 18f, bold = true)
+                space(8f)
+                each({ state.categories.filter { it.parentId == null } }) { parent ->
+                    column {
+                        row {
+                            action({ parent.name }, active = { parent.id in state.filterDraft.categoryIds }) { state.toggleFilterCategory(parent) }
+                            each({ state.categories.filter { it.parentId == parent.id } }) { child ->
+                                action({ child.name }, active = { child.id in state.filterDraft.categoryIds || parent.id in state.filterDraft.categoryIds }) {
+                                    state.toggleFilterCategory(child)
+                                }
                             }
                         }
                     }
@@ -486,16 +639,17 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
         }
     }
 
+    /** 从设置页打开持久化主题选择。 */
     private fun ViewContainer<*, *>.settings() {
         header({ "设置" }, back = false)
         scrolled {
             error()
-            action({ "界面风格 · ${state.theme.title} ›" }) { state.themePage() }
-            space()
+            panel { action({ "界面风格 · ${state.theme.title} ›" }, fullWidth = true) { state.themePage() } }
             label({ "衣物和照片存储在此设备。" }, 14f, muted = true)
         }
     }
 
+    /** 五套主题使用同一张内置照片及文字预览。 */
     private fun ViewContainer<*, *>.themes() {
         header({ "界面风格" })
         scrolled {
@@ -506,14 +660,29 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
                     backgroundColor(Color(theme.background))
                     border(Border(if (state.previewTheme == theme) 3f else 1f, BorderStyle.SOLID, Color(theme.edge)))
                 }
-                Text { attr { text(theme.description); fontSize(14f); color(Color(theme.muted)) } }
-                action({ theme.title + if (state.previewTheme == theme) " · 已选" else "" }, active = { state.previewTheme == theme }, appearance = theme) { state.previewTheme = theme }
+                row {
+                    Image {
+                        attr { size(68f, 78f); marginRight(12f); borderRadius(theme.radius); src("wardrobe://sample"); resizeCover() }
+                    }
+                    View {
+                        attr { flexDirectionColumn(); flex(1f) }
+                        Text {
+                            attr {
+                                text(theme.description); fontSize(14f * fontScale, false); useDpFontSizeDim()
+                                lineHeight(21f * fontScale); color(Color(theme.muted))
+                            }
+                        }
+                        space(5f)
+                        action({ theme.title + if (state.previewTheme == theme) " · 已选" else "" }, active = { state.previewTheme == theme }, appearance = theme) { state.previewTheme = theme }
+                    }
+                }
                 event { click { state.previewTheme = theme } }
             }
         }
-        View { attr { padding(12f) }; action({ "应用风格" }, primary = true) { state.applyTheme() } }
+        footer({ "应用风格" }) { state.applyTheme() }
     }
 
+    /** 预览照片，可从草稿入口对当前照片进行移除或设封面。 */
     private fun ViewContainer<*, *>.photoViewer() {
         header({ "照片 ${state.pictureIndex + 1} / ${state.photoList().size}" })
         scrolled {
@@ -522,6 +691,16 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
             row {
                 action({ "上一张" }) { if (state.pictureIndex > 0) state.pictureIndex-- }
                 action({ "下一张" }) { if (state.pictureIndex + 1 < state.photoList().size) state.pictureIndex++ }
+            }
+            if (state.editingPhoto()) row {
+                action({ "设为封面" }) {
+                    state.photoList().getOrNull(state.pictureIndex)?.let { state.editPhoto(it, false) }
+                    state.pictureIndex = 0
+                }
+                action({ "移除照片" }) {
+                    state.photoList().getOrNull(state.pictureIndex)?.let { state.editPhoto(it, true) }
+                    state.back()
+                }
             }
         }
     }
@@ -548,6 +727,16 @@ internal class WardrobeUi(private val state: WardrobeState, private val viewport
             action({ "拍照" }, primary = true) { state.photoAction(PhotoSource.CAMERA) }
             action({ "从相册选择" }) { state.photoAction(PhotoSource.GALLERY) }
             action({ "取消" }) { state.mediaMenu = false }
+        }
+    }
+
+    /** 关闭详情操作菜单后打开删除确认，避免两个弹层叠放。 */
+    private fun ViewContainer<*, *>.detailOptions() = overlay {
+        label({ "衣物操作" }, 21f, bold = true)
+        space(8f)
+        row {
+            action({ "删除衣物" }) { state.detailMenu = false; state.deleteGarment() }
+            action({ "取消" }) { state.detailMenu = false }
         }
     }
 
