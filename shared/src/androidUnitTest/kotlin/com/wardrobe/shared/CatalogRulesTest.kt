@@ -10,6 +10,20 @@ import kotlin.test.assertTrue
 
 class CatalogRulesTest {
     @Test
+    fun validatesWearCountAndKeepsZeroOnDecrement() {
+        assertEquals(0L, WearCountChange.Decrement.applyTo(0))
+        assertEquals(4L, WearCountChange.Increment.applyTo(3))
+        assertEquals(2L, WearCountChange.Decrement.applyTo(3))
+        assertEquals(12L, WearCountChange.Set(parseWearCount(" 0012 ")).applyTo(3))
+        assertEquals(Long.MAX_VALUE, parseWearCount("9223372036854775807"))
+        for (value in listOf("", "-1", "2.5", "a", "+3", "9223372036854775808")) {
+            assertFailsWith<WardrobeError> { parseWearCount(value) }
+        }
+        assertFailsWith<WardrobeError> { WearCountChange.Set(-1).applyTo(3) }
+        assertFailsWith<WardrobeError> { WearCountChange.Increment.applyTo(Long.MAX_VALUE) }
+    }
+
+    @Test
     fun moneyRetainsUnknownAndChecksOverflow() {
         assertEquals(0L, parseMoney("0.00"))
         assertEquals(12_030L, parseMoney("120.3"))

@@ -2,6 +2,7 @@ package com.wardrobe.app.storage
 
 import android.content.Context
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.Embedded
 import androidx.room.Entity
@@ -16,6 +17,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteQuery
 
 @Entity(
@@ -45,6 +48,9 @@ internal data class GarmentRow(
     val notes: String,
     val createdAt: Long,
     val updatedAt: Long,
+    val size: String?,
+    @ColumnInfo(defaultValue = "0") val wearCount: Long,
+    @ColumnInfo(defaultValue = "0") val manualColors: Boolean,
 )
 
 @Entity(
@@ -124,6 +130,16 @@ internal interface WardrobeDao {
     /** 更新已有档案并返回受影响行数。 */
     @Update suspend fun updateGarment(row: GarmentRow): Int
 
+    /** 读取当前已保存的穿着次数，档案不存在时返回空。 */
+    @Query("SELECT wearCount FROM garment WHERE id = :id") suspend fun wearCount(id: Long): Long?
+
+    /** 仅更新穿着次数，保持衣物的查询排序和其他字段。 */
+    @Query("UPDATE garment SET wearCount = :count WHERE id = :id") suspend fun updateWearCount(id: Long, count: Long)
+
+    /** 记录颜色是否经过人工调整及相册修改时间，保持衣物正文和穿着次数。 */
+    @Query("UPDATE garment SET updatedAt = :time, manualColors = :manualColors WHERE id = :id")
+    suspend fun updateAlbumMetadata(id: Long, time: Long, manualColors: Boolean)
+
     /** 删除档案，关联的数据库记录由外键清除。 */
     @Query("DELETE FROM garment WHERE id = :id") suspend fun deleteGarment(id: Long)
 
@@ -146,15 +162,26 @@ internal interface WardrobeDao {
     @Query("SELECT photoKey FROM photo") suspend fun photoKeys(): List<String>
 }
 
-@Database(entities = [CategoryRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class, CatalogMetadata::class], version = 1)
+@Database(entities = [CategoryRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class, CatalogMetadata::class], version = 2)
 internal abstract class WardrobeDatabase : RoomDatabase() {
     abstract fun wardrobe(): WardrobeDao
 
     companion object {
         @Volatile private var instance: WardrobeDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            /** 增加尺码、计数和颜色确认标记，按照原关联颜色还原手调状态。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE garment ADD COLUMN size TEXT")
+                db.execSQL("ALTER TABLE garment ADD COLUMN wearCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE garment ADD COLUMN manualColors INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE garment SET manualColors = 1 WHERE EXISTS (SELECT 1 FROM garment_color WHERE garmentId = garment.id AND manual = 1)")
+            }
+        }
+
         fun open(context: Context): WardrobeDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, WardrobeDatabase::class.java, "wardrobe.db")
+                .addMigrations(MIGRATION_1_2)
                 .build().also { instance = it }
         }
     }

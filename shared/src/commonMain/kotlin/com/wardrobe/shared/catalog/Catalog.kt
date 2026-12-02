@@ -31,6 +31,8 @@ enum class ClothingColor(val label: String, val swatch: Long) {
 data class GarmentPhoto(val key: String)
 data class GarmentColor(val color: ClothingColor, val manual: Boolean)
 
+const val GARMENT_PHOTO_LIMIT = 5
+
 data class Garment(
     val id: Long = 0,
     val name: String = "",
@@ -41,7 +43,31 @@ data class Garment(
     val notes: String = "",
     val photos: List<GarmentPhoto> = emptyList(),
     val colors: List<GarmentColor> = emptyList(),
+    val size: String? = null,
+    val wearCount: Long = 0,
+    val manualColors: Boolean = colors.any { it.manual },
 )
+
+/** 穿着次数的写入命令，在存储事务内应用到最新值。 */
+sealed class WearCountChange {
+    data object Increment : WearCountChange()
+    data object Decrement : WearCountChange()
+    data class Set(val count: Long) : WearCountChange()
+
+    /** 返回持久化的新值。零次减一仍为零，无效输入或溢出时抛出衣柜错误。 */
+    fun applyTo(current: Long): Long = when (this) {
+        Increment -> if (current == Long.MAX_VALUE) throw WardrobeError("穿着次数已达上限。") else current + 1
+        Decrement -> (current - 1).coerceAtLeast(0)
+        is Set -> count.takeIf { it >= 0 } ?: throw WardrobeError("穿着次数请填写非负整数。")
+    }
+}
+
+/** 解析数字输入。拒绝空值、非整数、负数和超范围数字。 */
+fun parseWearCount(input: String): Long {
+    val value = input.trim()
+    if (value.isEmpty() || value.any { it !in '0'..'9' }) throw WardrobeError("穿着次数请填写非负整数。")
+    return value.trimStart('0').ifEmpty { "0" }.toLongOrNull() ?: throw WardrobeError("穿着次数过大。")
+}
 
 enum class CatalogSort(val label: String) {
     RECENT("最近更新"), PURCHASE("购入日期"), PRICE("价格从低到高"),
@@ -82,6 +108,12 @@ interface WardrobeBackend {
 
     /** 原子保存档案和媒体引用。成功后返回已持久化的 ID。 */
     suspend fun save(garment: Garment): Long
+
+    /** 原子保存有序相册和对应颜色，并返回保存后的完整档案。第一个照片引用为封面。 */
+    suspend fun saveAlbum(id: Long, photos: List<GarmentPhoto>, colors: List<GarmentColor>, manualColors: Boolean): Garment
+
+    /** 以持久化的最新次数执行一条命令，成功时返回新次数。 */
+    suspend fun updateWearCount(id: Long, change: WearCountChange): Long
 
     /** 删除应用内档案及其媒体引用，不删除相册中的源文件。 */
     suspend fun delete(id: Long)

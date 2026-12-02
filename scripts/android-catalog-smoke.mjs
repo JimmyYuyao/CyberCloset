@@ -69,7 +69,12 @@ async function verifyMedia() {
     await setTimeout(700)
   }
   assert.match(focus, pickerWindow)
-  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  for (let depth = 0; depth < 5 && pickerWindow.test(focus); depth++) {
+    run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    await setTimeout(450)
+    focus = run('shell', 'dumpsys', 'window').split('\n').find(line => line.includes('mCurrentFocus')) ?? ''
+  }
+  assert.doesNotMatch(focus, pickerWindow)
   await find('照片 1/5')
   await tap('查看照片')
   await find('设为封面')

@@ -43,6 +43,8 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.SETTINGS }) { settings() }
             vif({ state.screen == Screen.THEMES }) { themes() }
             vif({ state.screen == Screen.PHOTO }) { photoViewer() }
+            vif({ state.screen == Screen.ALBUM }) { album() }
+            vif({ state.screen == Screen.WEAR_COUNT }) { wearEditor() }
             vif({ state.screen in listOf(Screen.HOME, Screen.CATEGORIES, Screen.SETTINGS) }) { tabBar() }
             vif({ state.detailMenu }) { detailOptions() }
             vif({ state.confirmation != null }) { confirmation() }
@@ -164,6 +166,7 @@ internal class WardrobeUi(
         placeholder: String = "",
         showTitle: Boolean = true,
         clear: (() -> Unit)? = null,
+        numeric: Boolean = false,
         change: (String) -> Unit,
     ) = View {
         val initial = value()
@@ -184,6 +187,7 @@ internal class WardrobeUi(
                 attr {
                     flex(1f); height(maxOf(48f, 26f * fontScale + 16f))
                     text(initial); placeholder(placeholder); accessibility(title)
+                    if (numeric) keyboardTypeNumber()
                     fontSize(16f * fontScale, false); useDpFontSizeDim()
                     color(Color(state.theme.text)); placeholderColor(Color(state.theme.muted))
                 }
@@ -490,19 +494,28 @@ internal class WardrobeUi(
     private fun ViewContainer<*, *>.detail() {
         header({ "衣物详情" }) { action({ "更多" }) { state.detailMenu = true } }
         scrolled {
-            error()
             val item = state.selected ?: return@scrolled
             View {
                 photo({ item.photos.getOrNull(state.pictureIndex) }, 300f, false, { "${item.name}，第 ${state.pictureIndex + 1} 张照片" })
                 event { click { if (item.photos.isNotEmpty()) state.photoPage(state.pictureIndex) } }
             }
-            if (item.photos.size > 1) row {
-                for (index in item.photos.indices) action({ "照片 ${index + 1}" }, active = { state.pictureIndex == index }) { state.pictureIndex = index }
-            }
             space()
             label({ item.name }, 28f, heading = true)
             label({ state.categoryPath(item.categoryId) }, muted = true)
+            space(8f)
+            action({ "相册 · ${item.photos.size} 张" }, fullWidth = true) { state.album() }
             space(16f)
+            panel {
+                field("尺码", item.size ?: "未填写")
+                label({ "穿着次数" }, 14f, bold = true, muted = true)
+                label({ "${state.selected?.wearCount ?: 0} 次" }, 23f, bold = true)
+                space(6f)
+                row {
+                    action({ "＋1" }) { state.changeWearCount(WearCountChange.Increment) }
+                    action({ "−1" }) { state.changeWearCount(WearCountChange.Decrement) }
+                    action({ "输入次数" }) { state.openWearEditor() }
+                }
+            }
             panel {
                 label({ "购入记录" }, 18f, heading = true)
                 space(8f)
@@ -516,7 +529,65 @@ internal class WardrobeUi(
                 field("备注", item.notes.ifBlank { "未记录" })
             }
         }
+        error()
         footer({ "编辑" }) { state.selected?.let { state.editor(it) } }
+    }
+
+    /** 依序显示相册缩略图，操作仅作用于当前草稿中的选中照片。 */
+    private fun ViewContainer<*, *>.album() {
+        header({ "衣物相册" })
+        scrolled {
+            panel {
+                val photos = { state.draft?.garment?.photos.orEmpty() }
+                label({ "照片 ${photos().size}/$GARMENT_PHOTO_LIMIT" }, 18f, heading = true)
+                vif({ photos().isEmpty() }) { label({ "还没有照片" }, 16f, muted = true) }
+                vif({ photos().isNotEmpty() }) {
+                    label({ "第 ${state.pictureIndex + 1} 张 · ${if (state.pictureIndex == 0) "封面" else "预览"}" }, 14f, bold = true)
+                    space(8f)
+                    photo({ photos().getOrNull(state.pictureIndex) }, 248f, false, { "相册预览第 ${state.pictureIndex + 1} 张" })
+                    space(8f)
+                    row {
+                        each({ photos().indices.toList() }) { index ->
+                            View {
+                                attr {
+                                    flex(1f); minWidth(0f); maxWidth(84f); height(66f); marginRight(5f)
+                                    borderRadius(7f); overflow(true)
+                                    accessibility(if (index == 0) "照片 1（封面）" else "照片 ${index + 1}")
+                                    border(Border(2f, BorderStyle.SOLID, Color(if (state.pictureIndex == index) state.theme.accent else state.theme.edge)))
+                                }
+                                photo({ photos().getOrNull(index) }, 62f, true, { "" })
+                                event { click { if (index in photos().indices) state.pictureIndex = index } }
+                            }
+                        }
+                    }
+                    row {
+                        action({ "替换照片" }) { photos().getOrNull(state.pictureIndex)?.let { state.openPhotoMenu(it) } }
+                        action({ "移除照片" }) { photos().getOrNull(state.pictureIndex)?.let { state.editPhoto(it, true) } }
+                        vif({ state.pictureIndex > 0 }) {
+                            action({ "设为封面" }) { photos().getOrNull(state.pictureIndex)?.let { state.editPhoto(it, false) } }
+                        }
+                    }
+                }
+                vif({ photos().size < GARMENT_PHOTO_LIMIT }) {
+                    action({ "＋ 添加照片" }, fullWidth = true) { state.openPhotoMenu() }
+                }
+                vif({ state.colorStatus.isNotBlank() }) { label({ state.colorStatus }, 14f, muted = true) }
+            }
+        }
+        error()
+        footer({ if (state.busy) "处理中…" else "保存相册" }) { state.saveAlbum() }
+    }
+
+    /** 使用独立输入页设置次数，校验失败保留已输入的文本。 */
+    private fun ViewContainer<*, *>.wearEditor() {
+        header({ "编辑穿着次数" })
+        scrolled {
+            panel {
+                input("穿着次数", { state.wearInput }, "0", numeric = true) { state.wearInput = it }
+            }
+        }
+        error()
+        footer({ if (state.busy) "保存中…" else "保存次数" }) { state.saveWearCount() }
     }
 
     /** 用同一主题卡面形成可辨识的内容分区。 */
@@ -545,10 +616,10 @@ internal class WardrobeUi(
         header({ if (state.draft?.garment?.id == 0L) "添加衣物" else "编辑衣物" })
         scrolled {
             panel {
-                label({ "照片 ${state.draft?.garment?.photos?.size ?: 0}/5" }, 18f, bold = true)
+                label({ "照片 ${state.draft?.garment?.photos?.size ?: 0}/$GARMENT_PHOTO_LIMIT" }, 18f, bold = true)
                 space(8f)
-                vif({ (state.draft?.garment?.photos?.size ?: 0) < 5 }) {
-                    action({ "＋ 添加照片" }, fullWidth = true) { if (!state.busy) state.mediaMenu = true }
+                vif({ (state.draft?.garment?.photos?.size ?: 0) < GARMENT_PHOTO_LIMIT }) {
+                    action({ "＋ 添加照片" }, fullWidth = true) { state.openPhotoMenu() }
                 }
                 vif({ state.draft?.garment?.photos?.isNotEmpty() == true }) {
                     space(8f)
@@ -572,6 +643,7 @@ internal class WardrobeUi(
             input("衣物名称 *", { state.draft?.garment?.name.orEmpty() }, "例如 雾蓝长裙") { text -> state.updateGarment { it.copy(name = text) } }
             action({ "种类 · ${state.categoryPath(state.draft?.garment?.categoryId ?: 0)}" }, fullWidth = true) { state.go(Screen.PICK_CATEGORY) }
             space(12f)
+            input("尺码", { state.draft?.garment?.size.orEmpty() }, "例如 M、38、165/84A") { size -> state.updateGarment { it.copy(size = size) } }
             row {
                 action({ "购入日期 · ${state.draft?.garment?.purchasedOn ?: "未填写"}" }) { state.draftDate() }
                 vif({ state.draft?.garment?.purchasedOn != null }) { action({ "清除日期" }) { state.updateGarment { it.copy(purchasedOn = null) } } }
@@ -889,6 +961,9 @@ internal class WardrobeUi(
                 action({ "下一张" }) { if (state.pictureIndex + 1 < state.photoList().size) state.pictureIndex++ }
             }
             if (state.editingPhoto()) row {
+                action({ "替换照片" }) {
+                    state.photoList().getOrNull(state.pictureIndex)?.let { state.openPhotoMenu(it) }
+                }
                 action({ "设为封面" }) {
                     state.photoList().getOrNull(state.pictureIndex)?.let { state.editPhoto(it, false) }
                     state.pictureIndex = 0
@@ -899,6 +974,7 @@ internal class WardrobeUi(
                 }
             }
         }
+        error()
     }
 
     private fun ViewContainer<*, *>.confirmation() = overlay {
@@ -917,12 +993,12 @@ internal class WardrobeUi(
     }
 
     private fun ViewContainer<*, *>.mediaOptions() = overlay {
-        label({ "添加照片" }, 21f, bold = true)
+        label({ if (state.replacementPhoto == null) "添加照片" else "替换照片" }, 21f, bold = true)
         space()
         row {
             action({ "拍照" }, primary = true) { state.photoAction(PhotoSource.CAMERA) }
             action({ "从相册选择" }) { state.photoAction(PhotoSource.GALLERY) }
-            action({ "取消" }) { state.mediaMenu = false }
+            action({ "取消" }) { state.closePhotoMenu() }
         }
     }
 

@@ -12,9 +12,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.CoroutineContext
 
-internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO }
+internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT }
 
 internal data class GarmentDraft(
     val garment: Garment,
@@ -22,7 +24,6 @@ internal data class GarmentDraft(
     val deposit: String = garment.price.deposit?.let(::moneyInput).orEmpty(),
     val balance: String = garment.price.balance?.let(::moneyInput).orEmpty(),
     val balanceUnknown: Boolean = garment.price.mode == PriceMode.SPLIT && garment.price.balance == null,
-    val manualColor: Boolean = garment.colors.any { it.manual },
 )
 
 internal data class FilterDraft(
@@ -45,6 +46,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private var analysisJob: Job? = null
     private var originalDraft: GarmentDraft? = null
     private val recentImports = mutableListOf<GarmentPhoto>()
+    private val wearLock = Mutex()
     private var openedFrom = Screen.HOME
     private var returnFromEdit = Screen.HOME
     private var returnFromPhoto = Screen.DETAIL
@@ -92,6 +94,10 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     var confirmation by pager.observable<Confirmation?>(null)
     var pictureIndex by pager.observable(0)
     var mediaMenu by pager.observable(false)
+        private set
+    var replacementPhoto by pager.observable<GarmentPhoto?>(null)
+        private set
+    var wearInput by pager.observable("")
     /** 详情页的删除等次要操作菜单是否打开。 */
     var detailMenu by pager.observable(false)
     var colorStatus by pager.observable("")
@@ -243,13 +249,23 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun editor(item: Garment? = null) {
         returnFromEdit = screen
-        val next = GarmentDraft(item ?: Garment())
+        beginDraft(item ?: Garment(), Screen.EDIT)
+    }
+
+    /** 从已保存的档案建立独立的相册草稿。 */
+    fun album() {
+        val item = selected ?: return
+        beginDraft(item, Screen.ALBUM)
+    }
+
+    private fun beginDraft(item: Garment, target: Screen) {
+        val next = GarmentDraft(item)
         originalDraft = next
         draft = next
         pictureIndex = 0
         colorStatus = ""
-        mediaMenu = false
-        go(Screen.EDIT)
+        closePhotoMenu()
+        go(target)
     }
 
     fun updateDraft(update: (GarmentDraft) -> GarmentDraft) {
@@ -273,7 +289,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     fun setManualColors(colors: List<GarmentColor>) {
         analysisJob?.cancel()
         colorStatus = ""
-        updateDraft { it.copy(manualColor = true, garment = it.garment.copy(colors = colors.map { color -> color.copy(manual = true) })) }
+        updateGarment { it.copy(manualColors = true, colors = colors.map { color -> color.copy(manual = true) }) }
     }
 
     fun toggleColor(color: ClothingColor) {
@@ -282,20 +298,46 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         setManualColors(next)
     }
 
-    fun photoAction(source: PhotoSource) = execute(blocking = true) {
-        mediaMenu = false
-        val existing = draft?.garment?.photos ?: return@execute
-        if (existing.size >= 5) throw WardrobeError("每件衣物最多保存五张照片。")
-        val imported = backend.choosePhotos(source, 5 - existing.size)
-        recentImports += imported
-        updateGarment { it.copy(photos = existing + imported) }
-        if (existing.isEmpty() && imported.isNotEmpty()) suggestColors()
+    /** 打开添加或定点替换的媒体来源选择。 */
+    fun openPhotoMenu(replace: GarmentPhoto? = null) {
+        if (busy) return
+        replacementPhoto = replace
+        mediaMenu = true
     }
 
+    fun closePhotoMenu() {
+        mediaMenu = false
+        replacementPhoto = null
+    }
+
+    fun photoAction(source: PhotoSource) = execute(blocking = true) {
+        val replacement = replacementPhoto
+        closePhotoMenu()
+        val existing = draft?.garment?.photos ?: return@execute
+        if (replacement != null && replacement !in existing) return@execute
+        val remaining = if (replacement == null) GARMENT_PHOTO_LIMIT - existing.size else 1
+        if (remaining <= 0) throw WardrobeError("每件衣物最多保存五张照片。")
+        val imported = backend.choosePhotos(source, remaining)
+        if (imported.isEmpty()) return@execute
+        recentImports += imported
+        val updated = if (replacement == null) existing + imported else existing.map { photo ->
+            if (photo == replacement) imported.first() else photo
+        }
+        updatePhotos(existing, updated)
+    }
+
+    /** 从草稿移除指定照片，或将它移至第一张作为封面。 */
     fun editPhoto(photo: GarmentPhoto, remove: Boolean) {
+        if (busy) return
         val current = draft?.garment?.photos ?: return
-        val remaining = current.filterNot { it.key == photo.key }
+        if (photo !in current) return
+        val remaining = current - photo
         val updated = if (remove) remaining else listOf(photo) + remaining
+        pictureIndex = if (remove) pictureIndex.coerceAtMost(updated.lastIndex.coerceAtLeast(0)) else 0
+        updatePhotos(current, updated)
+    }
+
+    private fun updatePhotos(current: List<GarmentPhoto>, updated: List<GarmentPhoto>) {
         updateGarment { it.copy(photos = updated) }
         if (current.firstOrNull() != updated.firstOrNull()) suggestColors()
     }
@@ -303,9 +345,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     fun suggestColors(force: Boolean = false) {
         analysisJob?.cancel()
         val initial = draft ?: return
-        if (initial.manualColor && !force) return
+        if (initial.garment.manualColors && !force) return
         val cover = initial.garment.photos.firstOrNull()
-        updateDraft { it.copy(manualColor = false, garment = it.garment.copy(colors = emptyList())) }
+        updateGarment { it.copy(manualColors = false, colors = emptyList()) }
         if (cover == null) { colorStatus = ""; return }
         colorStatus = "正在识别颜色"
         analysisJob = scope.launch {
@@ -316,7 +358,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             } catch (_: Exception) {
                 ColorSuggestion(emptyList(), false)
             }
-            if (draft?.garment?.photos?.firstOrNull() != cover || draft?.manualColor == true) return@launch
+            if (draft?.garment?.photos?.firstOrNull() != cover || draft?.garment?.manualColors == true) return@launch
             colorStatus = if (result.reliable) "已从封面识别" else "识别不确定，请选择颜色"
             if (result.reliable) updateGarment { it.copy(colors = result.colors.map { color -> GarmentColor(color, false) }) }
         }
@@ -328,18 +370,46 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         val item = current.garment
         if (item.name.isBlank()) throw WardrobeError("请填写衣物名称。")
         if (categories.none { it.id == item.categoryId && it.parentId != null }) throw WardrobeError("请选择衣物种类。")
-        val validated = item.copy(purchasedOn = validateDate(item.purchasedOn.orEmpty()), price = makePrice(item.price.mode,
+        val validated = item.copy(size = item.size?.trim()?.ifEmpty { null },
+            purchasedOn = validateDate(item.purchasedOn.orEmpty()), price = makePrice(item.price.mode,
             current.full, current.deposit, current.balance, current.balanceUnknown))
         val id = backend.save(validated)
-        analysisJob?.cancel()
-        draft = null
-        originalDraft = null
-        selected = validated.copy(id = id)
-        val cleanup = recentImports.toList()
-        recentImports.clear()
-        go(returnFromEdit)
+        val wearCount = selected?.takeIf { it.id == id }?.wearCount ?: validated.wearCount
+        selected = validated.copy(id = id, wearCount = wearCount)
+        finishDraft(returnFromEdit)
         refresh()
-        if (cleanup.isNotEmpty()) backend.releaseDraft(cleanup)
+    }
+
+    /** 等待封面识别结束后保存相册，并更新详情和衣柜列表。 */
+    fun saveAlbum() = execute(blocking = true) {
+        analysisJob?.join()
+        val item = draft?.garment ?: return@execute
+        if (draft != originalDraft) wearLock.withLock {
+            selected = backend.saveAlbum(item.id, item.photos, item.colors, item.manualColors)
+        }
+        finishDraft(Screen.DETAIL)
+        refresh()
+    }
+
+    fun openWearEditor() {
+        wearInput = (selected?.wearCount ?: return).toString()
+        go(Screen.WEAR_COUNT)
+    }
+
+    fun changeWearCount(change: WearCountChange) {
+        val id = selected?.id ?: return
+        execute { updateWearCount(id, change) }
+    }
+
+    fun saveWearCount() = execute(blocking = true) {
+        val id = selected?.id ?: return@execute
+        updateWearCount(id, WearCountChange.Set(parseWearCount(wearInput)))
+        go(Screen.DETAIL)
+    }
+
+    private suspend fun updateWearCount(id: Long, change: WearCountChange) = wearLock.withLock {
+        val value = backend.updateWearCount(id, change)
+        selected?.takeIf { it.id == id }?.let { selected = it.copy(wearCount = value) }
     }
 
     fun photoPage(index: Int) {
@@ -414,11 +484,12 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     fun back() {
         if (busy) return
         if (confirmation != null) { confirmation = null; return }
-        if (mediaMenu) { mediaMenu = false; return }
+        if (mediaMenu) { closePhotoMenu(); return }
         if (detailMenu) { detailMenu = false; return }
         when (screen) {
             Screen.HOME -> backend.close()
             Screen.DETAIL -> go(openedFrom)
+            Screen.WEAR_COUNT -> go(Screen.DETAIL)
             Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER -> go(Screen.HOME)
             Screen.THEMES -> go(Screen.SETTINGS)
             Screen.PHOTO -> go(returnFromPhoto)
@@ -436,19 +507,25 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
                 replacementId = null
                 go(Screen.EDIT_CATEGORY)
             }
-            Screen.EDIT -> if (draft == originalDraft) discard() else {
-                confirmation = Confirmation("放弃更改？", "尚未保存的衣物修改和新照片将被放弃。", "放弃更改") { discard() }
+            Screen.EDIT, Screen.ALBUM -> {
+                val target = if (screen == Screen.ALBUM) Screen.DETAIL else returnFromEdit
+                if (draft == originalDraft) discard(target) else {
+                    confirmation = Confirmation("放弃更改？", "尚未保存的修改和新照片将被放弃。", "放弃更改") { discard(target) }
+                }
             }
         }
     }
 
-    private fun discard() = execute(blocking = true) {
+    private fun discard(target: Screen) = execute(blocking = true) { finishDraft(target) }
+
+    private suspend fun finishDraft(target: Screen) {
         analysisJob?.cancel()
         draft = null
         originalDraft = null
         val cleanup = recentImports.toList()
         recentImports.clear()
-        go(returnFromEdit)
+        pictureIndex = 0
+        go(target)
         if (cleanup.isNotEmpty()) backend.releaseDraft(cleanup)
     }
 

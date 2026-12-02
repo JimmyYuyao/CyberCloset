@@ -83,22 +83,46 @@ internal class WardrobeStore(private val db: WardrobeDatabase) {
     suspend fun save(item: Garment): Pair<Long, List<GarmentPhoto>> = db.withTransaction {
         if (item.name.isBlank()) throw WardrobeError("请填写衣物名称。")
         if (dao.category(item.categoryId)?.parentId == null) throw WardrobeError("请选择有效的衣物种类。")
-        if (item.photos.size > 5) throw WardrobeError("每件衣物最多保存五张照片。")
         val old = if (item.id == 0L) null else dao.garment(item.id) ?: throw WardrobeError("这件衣物已删除。")
         val now = System.currentTimeMillis()
         val row = GarmentRow(item.id, item.categoryId, item.name.trim(), normalizedName(item.name), item.purchasedOn,
             item.price.mode.name, item.price.full, item.price.deposit, item.price.balance, item.price.total, item.rating, item.notes,
-            old?.garment?.createdAt ?: now, now)
+            old?.garment?.createdAt ?: now, now, item.size?.trim()?.ifEmpty { null },
+            old?.garment?.wearCount ?: 0, item.manualColors)
         val id = if (old == null) dao.addGarment(row) else {
             if (dao.updateGarment(row) != 1) throw WardrobeError("这件衣物已删除。")
-            dao.clearPhotos(row.id)
-            dao.clearColors(row.id)
             row.id
         }
-        dao.addPhotos(item.photos.mapIndexed { index, photo -> PhotoRow(photo.key, id, index) })
-        dao.addColors(item.colors.mapIndexed { index, color -> ColorRow(id, color.color.name, index, color.manual) })
-        val removed = old?.photos.orEmpty().filterNot { previous -> item.photos.any { it.key == previous.photoKey } }
-        id to removed.map { GarmentPhoto(it.photoKey) }
+        id to writeMedia(id, old?.photos.orEmpty(), item.photos, item.colors)
+    }
+
+    suspend fun saveAlbum(id: Long, photos: List<GarmentPhoto>, colors: List<GarmentColor>, manualColors: Boolean): Pair<Garment, List<GarmentPhoto>> =
+        db.withTransaction {
+            val old = dao.garment(id) ?: throw WardrobeError("这件衣物已删除。")
+            val removed = writeMedia(id, old.photos, photos, colors)
+            dao.updateAlbumMetadata(id, System.currentTimeMillis(), manualColors)
+            old.toDomain().copy(photos = photos, colors = colors, manualColors = manualColors) to removed
+        }
+
+    suspend fun updateWearCount(id: Long, change: WearCountChange): Long = db.withTransaction {
+        val current = dao.wearCount(id) ?: throw WardrobeError("这件衣物已删除。")
+        change.applyTo(current).also { updated ->
+            if (updated != current) dao.updateWearCount(id, updated)
+        }
+    }
+
+    private suspend fun writeMedia(
+        id: Long,
+        oldPhotos: List<PhotoRow>,
+        photos: List<GarmentPhoto>,
+        colors: List<GarmentColor>,
+    ): List<GarmentPhoto> {
+        if (photos.size > GARMENT_PHOTO_LIMIT) throw WardrobeError("每件衣物最多保存五张照片。")
+        dao.clearPhotos(id)
+        dao.clearColors(id)
+        dao.addPhotos(photos.mapIndexed { index, photo -> PhotoRow(photo.key, id, index) })
+        dao.addColors(colors.mapIndexed { index, color -> ColorRow(id, color.color.name, index, color.manual) })
+        return oldPhotos.map { GarmentPhoto(it.photoKey) }.filterNot { it in photos }
     }
 
     suspend fun delete(id: Long): List<GarmentPhoto> = db.withTransaction {
@@ -114,6 +138,6 @@ internal class WardrobeStore(private val db: WardrobeDatabase) {
     private fun GarmentWithParts.toDomain(): Garment = with(garment) {
         Garment(id, name, categoryId, purchasedOn, Price(PriceMode.valueOf(priceMode), full, deposit, balance), rating, notes,
             photos.sortedBy { it.position }.map { GarmentPhoto(it.photoKey) },
-            colors.sortedBy { it.position }.map { GarmentColor(ClothingColor.valueOf(it.color), it.manual) })
+            colors.sortedBy { it.position }.map { GarmentColor(ClothingColor.valueOf(it.color), it.manual) }, size, wearCount, manualColors)
     }
 }

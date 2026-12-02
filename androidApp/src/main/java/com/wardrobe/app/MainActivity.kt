@@ -26,11 +26,13 @@ import com.wardrobe.app.storage.WardrobeStore
 import com.wardrobe.shared.WARDROBE_ROUTE
 import com.wardrobe.shared.catalog.CatalogFilter
 import com.wardrobe.shared.catalog.Garment
+import com.wardrobe.shared.catalog.GarmentColor
 import com.wardrobe.shared.catalog.GarmentPhoto
 import com.wardrobe.shared.catalog.PhotoSource
 import com.wardrobe.shared.catalog.WardrobeBackend
 import com.wardrobe.shared.catalog.WardrobeError
 import com.wardrobe.shared.catalog.WardrobeRegistry
+import com.wardrobe.shared.catalog.WearCountChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -154,6 +156,17 @@ class MainActivity : ComponentActivity() {
             eraseFiles(removed)
             id
         }
+
+        /** 保存相册后清理被移除的私有副本，应用外的原图由系统相册保管。 */
+        override suspend fun saveAlbum(id: Long, photos: List<GarmentPhoto>, colors: List<GarmentColor>, manualColors: Boolean): Garment =
+            mediaLock.withLock {
+                val (item, removed) = store.saveAlbum(id, photos, colors, manualColors)
+                eraseFiles(removed)
+                item
+            }
+
+        /** 在 Room 事务中更新最新次数，返回实际持久化的值。 */
+        override suspend fun updateWearCount(id: Long, change: WearCountChange) = store.updateWearCount(id, change)
 
         override suspend fun delete(id: Long) = mediaLock.withLock { eraseFiles(store.delete(id)) }
         override suspend fun saveCategory(id: Long?, parentId: Long?, name: String) = store.saveCategory(id, parentId, name)
