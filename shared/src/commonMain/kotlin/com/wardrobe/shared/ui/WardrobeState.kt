@@ -132,6 +132,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         go(Screen.THEMES)
     }
 
+    /** 从设置打开系统宿主提供的 APK 更新界面。 */
+    fun appUpdate() = backend.openAppUpdate()
+
     fun applyTheme() = execute(blocking = true) {
         backend.storeTheme(previewTheme.id)
         theme = previewTheme

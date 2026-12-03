@@ -154,6 +154,9 @@ interface WardrobeBackend {
     /** 持久化两列或三列偏好，保存失败时抛出可展示的衣柜错误。 */
     suspend fun storeGridColumns(columns: Int)
 
+    /** 打开本机的应用版本和 APK 更新页面，由宿主调度到平台界面线程。 */
+    fun openAppUpdate()
+
     /** 将页面状态更新排入 Kuikly 线程。调用可来自任意线程。 */
     fun dispatchToPage(task: () -> Unit)
 

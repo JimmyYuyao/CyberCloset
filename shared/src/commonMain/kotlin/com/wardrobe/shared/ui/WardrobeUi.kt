@@ -925,12 +925,13 @@ internal class WardrobeUi(
         }
     }
 
-    /** 从设置页打开持久化主题选择。 */
+    /** 在设置提供主题选择和 Android 应用更新。 */
     private fun ViewContainer<*, *>.settings() {
         header({ "设置" }, back = false)
         scrolled {
             error()
             panel { action({ "界面风格 · ${state.theme.title} ›" }, fullWidth = true) { state.themePage() } }
+            panel { action({ "应用更新 ›" }, fullWidth = true, action = state::appUpdate) }
             label({ "衣物和照片存储在此设备。" }, 14f, muted = true)
         }
     }

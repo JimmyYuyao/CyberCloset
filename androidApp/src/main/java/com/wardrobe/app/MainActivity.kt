@@ -23,6 +23,7 @@ import com.wardrobe.app.media.WardrobeImageAdapter
 import com.wardrobe.app.media.WardrobeFontAdapter
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
+import com.wardrobe.app.update.AppUpdateActivity
 import com.wardrobe.shared.WARDROBE_ROUTE
 import com.wardrobe.shared.catalog.CatalogFilter
 import com.wardrobe.shared.catalog.Garment
@@ -230,6 +231,11 @@ class MainActivity : ComponentActivity() {
 
         override fun dispatchToPage(task: () -> Unit) = KuiklyRenderCoreContextScheduler.scheduleTask(0, task)
         override fun close() = runOnUiThread { finish() }
+
+        /** 在主线程打开应用私有的更新页，衣柜页面保留在返回栈中。 */
+        override fun openAppUpdate() = runOnUiThread {
+            startActivity(Intent(this@MainActivity, AppUpdateActivity::class.java))
+        }
 
         suspend fun cleanOrphans() = mediaLock.withLock {
             val keys = store.photoKeys()
