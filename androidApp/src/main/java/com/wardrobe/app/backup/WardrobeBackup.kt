@@ -9,8 +9,11 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.wardrobe.app.mediaLock
+import com.wardrobe.app.storage.CategoryRow
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
+import com.wardrobe.app.storage.flattenLegacyCategories
+import com.wardrobe.shared.catalog.normalizedName
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +33,7 @@ internal data class BackupSummary(
     val photos: Int,
     val brands: Int,
     val series: Int,
+    val groups: Int,
 )
 /** 表示可向用户直接说明的备份校验失败。 */
 internal class BackupRejected(message: String) : IllegalArgumentException(message)
@@ -49,7 +53,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         store.migrateAppearance(legacy.getString("theme", null),
             legacy.getInt("grid-columns", 3).takeIf { legacy.contains("grid-columns") })
         val present = snapshot(store.db)
-        if (present.rows("garment").length() > 0 || present.rows("appearance_preference").length() > 0) return true
+        if (listOf("garment", "appearance_preference", "wardrobe_group").any { present.rows(it).length() > 0 }) return true
         val fresh = Room.inMemoryDatabaseBuilder(context, WardrobeDatabase::class.java).build()
         return try {
             val empty = WardrobeStore(fresh)
@@ -71,7 +75,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         val sourceVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         val files = mediaNames(rows)
         val json = rows.toString().toByteArray(Charsets.UTF_8)
-        val manifest = JSONObject().put("format", "CyberCloset").put("version", 1)
+        val manifest = JSONObject().put("format", "CyberCloset").put("version", 2)
             .put("exportedAt", exportedAt).put("applicationVersion", sourceVersion)
             .put("records", sha256(json.inputStream()))
         val digests = JSONObject()
@@ -136,12 +140,14 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             }
             if (!seen.containsAll(recordFiles)) throw BackupRejected("此文件缺少衣柜备份清单。")
             val manifest = JSONObject(File(stage, "manifest.json").readText())
-            if (manifest.getString("format") != "CyberCloset" || manifest.getInt("version") != 1) {
+            val version = manifest.getInt("version")
+            if (manifest.getString("format") != "CyberCloset" || version !in 1..2) {
                 throw BackupRejected("此备份格式或版本不受支持。")
             }
             val records = File(stage, "wardrobe.json")
             if (records.inputStream().use(::sha256) != manifest.getString("records")) throw BackupRejected("衣柜记录的校验失败。")
             val rows = JSONObject(records.readText())
+            if (version == 1) upgradeLegacyRecords(rows)
             val files = mediaNames(rows)
             val checks = manifest.getJSONObject("photos")
             if (files.toSet() != checks.keys().asSequence().toSet() ||
@@ -165,6 +171,37 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             stage.deleteRecursively()
             throw failure
         }
+    }
+
+    /** 在校验原始摘要后升级旧备份的表集合和种类，不改写用户的 ZIP。 */
+    private fun upgradeLegacyRecords(rows: JSONObject) {
+        if (rows.keys().asSequence().toSet() != tables.map { it.first }.toSet() - groupTables) {
+            throw BackupRejected("旧版备份记录类型不完整。")
+        }
+        val categoryRows = rows.rows("category")
+        val categoryFields = setOf("id", "name", "nameKey", "parentId")
+        val old = (0 until categoryRows.length()).map { index ->
+            val row = categoryRows.getJSONObject(index)
+            val parent = row.get("parentId")
+            val id = row.get("id")
+            if (row.keys().asSequence().toSet() != categoryFields || (id !is Int && id !is Long) ||
+                (parent != JSONObject.NULL && parent !is Int && parent !is Long) ||
+                row.get("name") !is String || row.get("nameKey") !is String
+            ) throw BackupRejected("旧版备份的种类字段有误。")
+            CategoryRow((id as Number).toLong(), (parent as? Number)?.toLong(), row.getString("name"), row.getString("nameKey"))
+        }
+        val garments = rows.rows("garment")
+        val used = (0 until garments.length()).mapTo(mutableSetOf()) { garments.getJSONObject(it).getLong("categoryId") }
+        val flattened = try {
+            flattenLegacyCategories(old, used)
+        } catch (_: IllegalArgumentException) {
+            throw BackupRejected("旧版备份的种类关联有误。")
+        }
+        rows.put("category", JSONArray().apply {
+            for (row in flattened) put(JSONObject().put("id", row.id).put("parentId", JSONObject.NULL)
+                .put("name", row.name).put("nameKey", row.nameKey))
+        })
+        for (table in groupTables) rows.put(table, JSONArray())
     }
 
     /** 先完成新照片，再用一个数据库事务切换记录与偏好，旧照片随后清理。 */
@@ -267,22 +304,31 @@ internal class WardrobeBackup(private val context: Context, private val store: W
 
     private fun validateRelations(sql: SupportSQLiteDatabase) {
         val checks = listOf(
-            "SELECT 1 FROM garment g JOIN category c ON g.categoryId=c.id WHERE c.parentId IS NULL OR g.wearCount < 0 OR trim(g.name)=''",
+            "SELECT 1 FROM garment WHERE wearCount < 0 OR trim(name)=''",
             "SELECT 1 FROM garment g LEFT JOIN brand_entry b ON g.brandId=b.id LEFT JOIN brand_entry s ON g.seriesId=s.id WHERE b.parentId IS NOT NULL OR (g.seriesId IS NOT NULL AND (g.brandId IS NULL OR s.parentId IS NOT g.brandId))",
             "SELECT 1 FROM brand_entry s JOIN brand_entry b ON s.parentId=b.id WHERE b.parentId IS NOT NULL",
-            "SELECT 1 FROM category s JOIN category b ON s.parentId=b.id WHERE b.parentId IS NOT NULL",
+            "SELECT 1 FROM category WHERE parentId IS NOT NULL OR trim(name)=''",
+            "SELECT 1 FROM wardrobe_group WHERE kind NOT IN ('COLLECTION','OUTFIT') OR trim(name)=''",
+            "SELECT 1 FROM group_member m JOIN wardrobe_group w ON m.groupId=w.id WHERE w.kind='COLLECTION' AND m.slot<>''",
             "SELECT 1 FROM photo GROUP BY garmentId HAVING count(*) > 5 OR min(position) <> 0 OR max(position) <> count(*)-1",
             "SELECT 1 FROM garment WHERE (priceMode NOT IN ('NONE','FULL','SPLIT')) OR (priceMode = 'FULL' AND full IS NULL) OR (priceMode = 'SPLIT' AND deposit IS NULL) OR full < 0 OR deposit < 0 OR balance < 0",
             "SELECT 1 FROM garment_color WHERE color NOT IN ('BLACK','WHITE','GRAY','RED','PINK','ORANGE','YELLOW','GREEN','BLUE','PURPLE','BROWN','BEIGE')",
         )
         for (query in checks) if (sql.query("$query LIMIT 1").use { it.moveToFirst() }) throw BackupRejected("备份包含无效的衣柜记录。")
+        for (table in listOf("category", "wardrobe_group")) {
+            sql.query("SELECT name,nameKey FROM $table").use { cursor ->
+                while (cursor.moveToNext()) if (normalizedName(cursor.getString(0)) != cursor.getString(1)) {
+                    throw BackupRejected("备份含不一致的种类或分组名称。")
+                }
+            }
+        }
     }
 
     private fun summary(rows: JSONObject, time: Long, sourceVersion: String): BackupSummary {
         val brandRows = rows.rows("brand_entry")
         val brands = (0 until brandRows.length()).count { brandRows.getJSONObject(it).isNull("parentId") }
         return BackupSummary(time, sourceVersion, rows.rows("garment").length(), rows.rows("photo").length(),
-            brands, brandRows.length() - brands)
+            brands, brandRows.length() - brands, rows.rows("wardrobe_group").length())
     }
 
     private fun mediaNames(rows: JSONObject): List<String> {
@@ -310,7 +356,9 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         val photoName = Regex("${photoKey.pattern}(?:\\.thumb)?\\.jpg")
         val photoSuffixes = listOf(".jpg", ".thumb.jpg")
         val recordFiles = setOf("wardrobe.json", "manifest.json")
-        val tables = listOf("category" to true, "brand_entry" to true, "garment" to false,
-            "photo" to false, "garment_color" to false, "catalog_metadata" to false, "appearance_preference" to false)
+        val groupTables = listOf("wardrobe_group", "group_member")
+        val tables = listOf("category" to false, "brand_entry" to true, "garment" to false,
+            "photo" to false, "garment_color" to false, "catalog_metadata" to false, "appearance_preference" to false) +
+            groupTables.map { it to false }
     }
 }

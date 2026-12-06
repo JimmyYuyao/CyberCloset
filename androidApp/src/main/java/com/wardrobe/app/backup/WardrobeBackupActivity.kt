@@ -62,7 +62,8 @@ internal class WardrobeBackupActivity : ComponentActivity() {
                 val action = if (needsSafetyCopy) "目标设备已有衣柜数据。请先导出恢复前备份，再确认替换。"
                     else "可以将备份恢复到此设备。"
                 preview.text = "备份时间 $date · 来源版本 ${info.sourceVersion}\n" +
-                    "${info.garments} 件衣物 · ${info.photos} 张照片\n${info.brands} 个品牌 · ${info.series} 个系列\n$action"
+                    "${info.garments} 件衣物 · ${info.photos} 张照片\n${info.brands} 个品牌 · ${info.series} 个品牌分类\n" +
+                    "${info.groups} 个分组和套装\n$action"
                 status.text = "备份已验证。"
             }
         }
@@ -88,7 +89,7 @@ internal class WardrobeBackupActivity : ComponentActivity() {
             content.addView(this)
         }
         label("数据备份与恢复", 26f)
-        label("备份包含已经保存的衣物、分类、品牌、系列、照片和外观设置。", 16f)
+        label("备份包含衣物、种类、品牌分类、分组和套装、照片与界面设置。", 16f)
         exportButton = button("导出完整备份") { saveFile.launch("CyberCloset-${System.currentTimeMillis()}.zip") }
         importButton = button("导入备份") { pickFile.launch(arrayOf("*/*")) }
         preview = label("", 17f)

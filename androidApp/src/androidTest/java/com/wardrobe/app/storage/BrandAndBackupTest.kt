@@ -11,16 +11,23 @@ import com.wardrobe.app.backup.WardrobeBackup
 import com.wardrobe.app.media.PhotoFiles
 import com.wardrobe.shared.catalog.CatalogFilter
 import com.wardrobe.shared.catalog.Garment
+import com.wardrobe.shared.catalog.GroupKind
 import com.wardrobe.shared.catalog.Price
 import com.wardrobe.shared.catalog.PriceMode
+import com.wardrobe.shared.catalog.SpendingScope
 import com.wardrobe.shared.catalog.WardrobeError
 import com.wardrobe.shared.catalog.WearCountChange
 import com.wardrobe.shared.catalog.matchingBrands
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class BrandAndBackupTest {
@@ -38,7 +45,7 @@ class BrandAndBackupTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         withDatabase(context) { database ->
             val store = WardrobeStore(database)
-            val category = store.categories().first { it.parentId != null }.id
+            val category = store.categories().first().id
             val catalog = store.brands()
             assertTrue(catalog.all { it.parentId == null })
             val uniqlo = matchingBrands(catalog, "yk").single { it.name == "优衣库" }
@@ -52,7 +59,7 @@ class BrandAndBackupTest {
             val noSeries = store.save(item.copy(name = "未填系列", seriesId = null)).first
             val selected = store.save(item.copy(name = "另一件", brandId = second, seriesId = duplicateName)).first
             store.save(item.copy(name = "不同系列", brandId = second, seriesId = otherSeries))
-            val differentCategory = store.categories().first { it.parentId != null && it.id != category }.id
+            val differentCategory = store.categories().first { it.id != category }.id
             store.save(item.copy(name = "不同种类", categoryId = differentCategory))
             val filter = CatalogFilter(categories = setOf(category), brands = setOf(uniqlo.id), series = setOf(duplicateName))
             assertEquals(setOf(id, noSeries, selected), store.search(filter, 0, 20).items.map { it.id }.toSet())
@@ -61,7 +68,12 @@ class BrandAndBackupTest {
             store.saveBrand(series, uniqlo.id, "轻透系列", "", "")
             assertEquals(series, store.read(id)?.seriesId)
             assertTrue(runCatching { store.deleteBrand(series) }.exceptionOrNull() is WardrobeError)
-            assertTrue(runCatching { store.save(item.copy(brandId = second)) }.exceptionOrNull() is WardrobeError)
+            val wrongBrand = runCatching { store.save(item.copy(brandId = second)) }.exceptionOrNull()
+            assertTrue(wrongBrand is WardrobeError)
+            assertEquals("该分类不属于所选品牌。", wrongBrand?.message)
+            val parentInUse = runCatching { store.deleteBrand(uniqlo.id) }.exceptionOrNull()
+            assertTrue(parentInUse is WardrobeError)
+            assertEquals("请先处理该品牌下的分类。", parentInUse?.message)
             val unused = store.saveBrand(null, second, "临时系列", "", "")
             store.deleteBrand(unused)
             assertFalse(store.brands().any { it.id == unused })
@@ -85,7 +97,7 @@ class BrandAndBackupTest {
                     val targetContext = sandbox("target")
                     val store = WardrobeStore(source)
                     val restored = WardrobeStore(target)
-                    val category = store.categories().first { it.parentId != null }.id
+                    val category = store.categories().first().id
                     val brand = store.brands().first()
                     val series = store.saveBrand(null, brand.id, "通勤", "", "")
                     val files = PhotoFiles(sourceContext)
@@ -102,6 +114,11 @@ class BrandAndBackupTest {
                         seriesId = series, notes = "测试备注", price = Price(PriceMode.FULL, full = 10000),
                         size = "M", photos = photos)).first
                     store.updateWearCount(id, WearCountChange.Set(3))
+                    val group = store.saveGroup(null, "出行", GroupKind.COLLECTION)
+                    val outfit = store.saveGroup(null, "周末搭配", GroupKind.OUTFIT)
+                    store.changeGroupMembers(group, setOf(id), emptySet())
+                    store.changeGroupMembers(outfit, setOf(id), emptySet())
+                    store.updateOutfitSlot(outfit, id, "上衣")
                     store.setPreference("theme", "cute")
                     store.setPreference("grid-columns", "2")
                     val archive = File(workspace, "wardrobe.zip")
@@ -109,11 +126,21 @@ class BrandAndBackupTest {
                     val service = WardrobeBackup(targetContext, restored)
                     val pending = service.prepare(Uri.fromFile(archive))
                     assertEquals(1, pending.summary.garments)
+                    assertEquals(2, pending.summary.groups)
                     service.restore(pending)
                     val after = restored.read(id)!!
                     assertEquals(store.read(id)?.copy(photos = after.photos), after)
                     assertEquals("cute", restored.preference("theme"))
                     assertEquals("2", restored.preference("grid-columns"))
+                    val groups = restored.groups()
+                    assertEquals(listOf(id), groups.first { it.id == group }.members.map { it.garmentId })
+                    assertEquals("上衣", groups.first { it.id == outfit }.members.single().slot)
+                    val total = restored.spending(SpendingScope.Groups(setOf(group, outfit)))
+                    assertEquals(1, total.lines.size)
+                    assertEquals("¥100.00", total.total)
+                    restored.changeGroupMembers(group, emptySet(), setOf(id))
+                    restored.deleteGroup(outfit)
+                    assertEquals(after, restored.read(id))
                     val targetFiles = PhotoFiles(targetContext)
                     photos.zip(after.photos).forEach { (expected, converted) ->
                         for (thumb in listOf(false, true)) {
@@ -129,10 +156,45 @@ class BrandAndBackupTest {
                     val damaged = File(workspace, "invalid.zip").apply { writeText("坏文件") }
                     assertTrue(runCatching { service.prepare(Uri.fromFile(damaged)) }.isFailure)
                     assertEquals(after, restored.read(id))
+                    val legacy = File(workspace, "legacy.zip")
+                    writeLegacyArchive(archive, legacy)
+                    val old = service.prepare(Uri.fromFile(legacy))
+                    service.restore(old)
+                    assertEquals(5, restored.read(id)?.photos?.size)
+                    assertEquals(category, restored.read(id)?.categoryId)
+                    assertEquals(series, restored.read(id)?.seriesId)
+                    assertTrue(restored.groups().isEmpty())
                 }
             }
         } finally {
             workspace.deleteRecursively()
+        }
+    }
+
+    private fun writeLegacyArchive(current: File, legacy: File) {
+        ZipFile(current).use { input ->
+            val records = JSONObject(input.getInputStream(input.getEntry("wardrobe.json")).bufferedReader().use { it.readText() })
+            records.remove("wardrobe_group")
+            records.remove("group_member")
+            val categories = records.getJSONArray("category")
+            val parent = 10_000L
+            for (index in 0 until categories.length()) categories.getJSONObject(index).put("parentId", parent)
+            categories.put(JSONObject().put("id", parent).put("parentId", JSONObject.NULL).put("name", "旧分组").put("nameKey", "旧分组"))
+            val json = records.toString().toByteArray(Charsets.UTF_8)
+            val checksum = MessageDigest.getInstance("SHA-256").digest(json).joinToString("") { "%02x".format(it) }
+            val manifest = JSONObject(input.getInputStream(input.getEntry("manifest.json")).bufferedReader().use { it.readText() })
+                .put("version", 1).put("records", checksum).toString().toByteArray(Charsets.UTF_8)
+            ZipOutputStream(legacy.outputStream()).use { output ->
+                for (entry in input.entries().asSequence()) {
+                    output.putNextEntry(ZipEntry(entry.name))
+                    when (entry.name) {
+                        "wardrobe.json" -> output.write(json)
+                        "manifest.json" -> output.write(manifest)
+                        else -> input.getInputStream(entry).use { it.copyTo(output) }
+                    }
+                    output.closeEntry()
+                }
+            }
         }
     }
 }

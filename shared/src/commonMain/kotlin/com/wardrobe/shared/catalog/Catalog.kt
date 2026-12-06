@@ -1,6 +1,6 @@
 package com.wardrobe.shared.catalog
 
-data class Category(val id: Long, val parentId: Long?, val name: String)
+data class Category(val id: Long, val name: String)
 
 enum class PriceMode(val label: String) {
     NONE("未记录"), FULL("全款"), SPLIT("定金＋尾款"),
@@ -104,7 +104,7 @@ enum class PhotoSource { CAMERA, GALLERY }
 
 /** 提供衣柜页面需要的持久化与 Android 媒体能力，不在共享页面中暴露平台对象。 */
 interface WardrobeBackend {
-    /** 获取当前分类树。失败时抛出可向用户展示的衣柜错误。 */
+    /** 获取当前单层衣物种类。失败时抛出可向用户展示的衣柜错误。 */
     suspend fun categories(): List<Category>
 
     /** 读取组合筛选后的一页数据。偏移从零开始，返回同一数据库快照中的总数。 */
@@ -125,14 +125,32 @@ interface WardrobeBackend {
     /** 删除应用内档案及其媒体引用，不删除相册中的源文件。 */
     suspend fun delete(id: Long)
 
-    /** 新增或改名。空 ID 表示新增，空父级表示一级分组。 */
-    suspend fun saveCategory(id: Long?, parentId: Long?, name: String): Long
+    /** 新增或改名。空 ID 表示新增，成功返回稳定种类 ID。 */
+    suspend fun saveCategory(id: Long?, name: String): Long
 
     /** 删除未使用的分类，或将衣物迁移到另一个有效种类再删除。 */
     suspend fun deleteCategory(id: Long, replacementId: Long?)
 
-    /** 读取指定类别下的衣物数量。分组统计其所有二级种类。 */
+    /** 读取直接使用指定种类的衣物数量。 */
     suspend fun categoryCount(id: Long): Int
+
+    /** 读取分组、套装、当前成员和封面；不读取图片内容。 */
+    suspend fun groups(): List<WardrobeGroup>
+
+    /** 新建分组或改名，返回稳定 ID；已有 ID 的类型不变。 */
+    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind): Long
+
+    /** 删除分组及成员关系，保留原有衣物和照片。 */
+    suspend fun deleteGroup(id: Long)
+
+    /** 原子加入或移除成员。已有成员保留搭配位置。 */
+    suspend fun changeGroupMembers(id: Long, added: Set<Long>, removed: Set<Long>)
+
+    /** 更新套装成员的搭配位置；空字符串清除位置。 */
+    suspend fun updateOutfitSlot(id: Long, garmentId: Long, slot: String)
+
+    /** 读取选定范围的精确金额和明细，重叠分组按衣物去重。 */
+    suspend fun spending(scope: SpendingScope): SpendingSummary
 
     /** 启动拍照或系统选图并导入私有副本。用户取消返回空列表，权限不足时抛出可展示的错误。 */
     suspend fun choosePhotos(source: PhotoSource, remaining: Int): List<GarmentPhoto>
@@ -236,16 +254,16 @@ fun <T : Comparable<T>> checkRange(start: T?, end: T?, label: String) {
     if (start != null && end != null && start > end) throw WardrobeError("${label}的起点不能大于终点。")
 }
 
-val defaultCategories: Map<String, List<String>> = linkedMapOf(
-    "上装" to listOf("衬衣", "T 恤", "背心", "针织衫", "卫衣", "长袖打底衫"),
-    "外套" to listOf("西装外套", "夹克", "牛仔外套", "风衣", "大衣", "羽绒服"),
-    "裤装" to listOf("短裤", "牛仔裤", "西装裤", "运动裤", "阔腿裤", "打底裤"),
-    "裙装" to listOf("短裙", "及膝裙", "长裙", "百褶裙", "牛仔裙"),
-    "连身及套装" to listOf("连衣裙", "洛丽塔", "连体裤", "礼服", "套装"),
-    "鞋履" to listOf("运动鞋", "跑鞋", "帆布鞋", "板鞋", "皮鞋", "高跟鞋", "凉鞋", "短靴", "长靴"),
-    "帽饰" to listOf("帽子", "棒球帽", "贝雷帽", "渔夫帽", "针织帽", "礼帽"),
-    "配饰" to listOf("围巾", "披肩", "手套", "腰带", "袜子", "包袋", "发饰"),
-    "其他" to listOf("家居服", "泳装", "其他衣物"),
+val defaultCategories: List<String> = listOf(
+    "衬衣", "T 恤", "背心", "针织衫", "卫衣", "长袖打底衫",
+    "西装外套", "夹克", "牛仔外套", "风衣", "大衣", "羽绒服",
+    "短裤", "牛仔裤", "西装裤", "运动裤", "阔腿裤", "打底裤",
+    "短裙", "及膝裙", "长裙", "百褶裙", "牛仔裙",
+    "连衣裙", "洛丽塔", "连体裤", "礼服",
+    "运动鞋", "跑鞋", "帆布鞋", "板鞋", "皮鞋", "高跟鞋", "凉鞋", "短靴", "长靴",
+    "帽子", "棒球帽", "贝雷帽", "渔夫帽", "针织帽", "礼帽",
+    "围巾", "披肩", "手套", "腰带", "袜子", "包袋", "发饰",
+    "家居服", "泳装", "其他衣物",
 )
 
 internal expect fun wardrobeBackend(key: String): WardrobeBackend

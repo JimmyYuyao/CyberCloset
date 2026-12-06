@@ -80,20 +80,21 @@ class GarmentAlbumTest {
                 }
                 val setup = schema.getJSONArray("setupQueries")
                 for (index in 0 until setup.length()) legacy.execSQL(setup.getString(index))
-                legacy.execSQL("INSERT INTO category VALUES (1, NULL, '上装', '上装'), (2, 1, '衬衣', '衬衣')")
+                legacy.execSQL("INSERT INTO category VALUES (1, NULL, '上装', '上装'), (2, 1, '衬衣', '衬衣'), (3, NULL, '舞台', '舞台'), (4, 3, '衬衣', '衬衣')")
                 legacy.execSQL("INSERT INTO garment VALUES (1, 2, '旧衣物', '旧衣物', '2025-06-01', 'FULL', 2990, NULL, NULL, 2990, 4, '原有备注', 100, 200)")
                 legacy.execSQL("INSERT INTO photo VALUES ('detail', 1, 1), ('cover', 1, 0)")
                 legacy.execSQL("INSERT INTO garment_color VALUES (1, 'BLUE', 0, 1)")
                 legacy.version = 1
             }
             fun open() = Room.databaseBuilder(context, WardrobeDatabase::class.java, filename)
-                .addMigrations(WardrobeDatabase.MIGRATION_1_2, WardrobeDatabase.MIGRATION_2_3).build()
+                .addMigrations(WardrobeDatabase.MIGRATION_1_2, WardrobeDatabase.MIGRATION_2_3, WardrobeDatabase.MIGRATION_3_4).build()
             val upgraded = open()
             try {
                 val store = WardrobeStore(upgraded)
                 val item = requireNotNull(store.read(1))
                 assertEquals("旧衣物", item.name)
                 assertEquals(2L, item.categoryId)
+                assertEquals(mapOf(2L to "衬衣（上装）", 4L to "衬衣（舞台）"), store.categories().associate { it.id to it.name })
                 assertEquals("2025-06-01", item.purchasedOn)
                 assertEquals(2990L, item.price.total)
                 assertEquals("原有备注", item.notes)

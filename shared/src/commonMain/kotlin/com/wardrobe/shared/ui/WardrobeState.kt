@@ -16,9 +16,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.CoroutineContext
 
-internal enum class Screen { STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_EDIT }
+internal enum class Screen {
+    STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY,
+    FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_EDIT, GROUPS, GROUP_DETAIL, GROUP_EDIT, GROUP_SLOT,
+    GARMENT_SELECTION, SPENDING, SPENDING_GROUPS,
+}
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER }
+internal enum class EditorSection { PROFILE, PURCHASE, EXTRAS }
+internal enum class FormProblem { NAME, TYPE, PRICE, DATE }
 internal data class BrandDraft(val id: Long?, val parentId: Long?, val name: String, val alias: String, val spelling: String = "")
 
 internal data class GarmentDraft(
@@ -40,7 +46,7 @@ internal data class FilterDraft(
     val seriesIds: Set<Long> = emptySet(),
 )
 
-internal data class CategoryDraft(val id: Long? = null, val parentId: Long? = null, val name: String = "", val fromEditor: Boolean = false)
+internal data class CategoryDraft(val id: Long? = null, val name: String = "", val fromEditor: Boolean = false)
 internal data class Confirmation(val title: String, val message: String, val action: String, val accept: () -> Unit)
 
 internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerScope) {
@@ -55,6 +61,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private var openedFrom = Screen.HOME
     private var returnFromEdit = Screen.HOME
     private var returnFromPhoto = Screen.DETAIL
+    private var detailPhotoAnchor: Pair<GarmentPhoto?, Int>? = null
+    val collections = WardrobeCollections(backend, pager, scope, ::go, ::execute)
 
     var screen by pager.observable(Screen.STARTUP)
         private set
@@ -76,17 +84,34 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         private set
     var expandedBrands by pager.observable(emptySet<Long>())
         private set
+    var brandDirectory by pager.observable(false)
+        private set
+    private var directoryQuery = ""
+    private var directoryExpanded = emptySet<Long>()
+    var brandNotice by pager.observable("")
+        private set
+    var brandInputRevision by pager.observable(0)
+        private set
     var brandDraft by pager.observable(BrandDraft(null, null, "", ""))
     /** 当前管理种类的引用件数，空值表示还未读取。 */
     var managedCategoryCount by pager.observable<Int?>(null)
         private set
-    var collapsedGroups by pager.observable(emptySet<Long>())
-        private set
+    var managedTypeQuery by pager.observable("")
+    var pickerTypeQuery by pager.observable("")
+    var filterTypeQuery by pager.observable("")
+    var filterTypesExpanded by pager.observable(false)
     var filter by pager.observable(CatalogFilter())
         private set
     var searchReset by pager.observable(0)
         private set
     var filterDraft by pager.observable(FilterDraft())
+    var filterInputRevision by pager.observable(0)
+        private set
+    var sortMenu by pager.observable(false)
+    var inputProblem by pager.observable<FormProblem?>(null)
+        private set
+    var expandedEditor by pager.observable(emptySet<EditorSection>())
+        private set
     var garments by pager.observable(emptyList<Garment>())
         private set
     var resultCount by pager.observable(0)
@@ -144,9 +169,16 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun stop() = scope.cancel()
 
-    fun categoryPath(id: Long): String {
-        val category = categories.find { it.id == id } ?: return "请选择种类"
-        return categories.find { it.id == category.parentId }?.let { "${it.name} / ${category.name}" } ?: category.name
+    fun categoryPath(id: Long): String = categories.firstOrNull { it.id == id }?.name ?: "请选择种类"
+
+    fun matchingTypes(query: String): List<Category> {
+        val tokens = keywords(query)
+        return categories.filter { type -> tokens.all { it in normalizedName(type.name) } }
+    }
+
+    fun pickType() {
+        pickerTypeQuery = ""
+        go(Screen.PICK_CATEGORY)
     }
 
     fun themePage() {
@@ -174,7 +206,23 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             brands.filter { it.id in filterDraft.seriesIds }.mapNotNull { it.parentId }.toSet()
         } else emptySet()
         go(Screen.BRANDS)
-        if (mode == BrandMode.MANAGE) execute { brands = backend.brands() }
+    }
+
+    /** 分类页两个目录独立保留搜索与展开状态。 */
+    fun showDirectory(showBrands: Boolean) {
+        brandDirectory = showBrands
+        if (showBrands) {
+            brandMode = BrandMode.MANAGE
+            brandParent = null
+            brandQuery = directoryQuery
+            expandedBrands = directoryExpanded
+            execute { brands = backend.brands() }
+        }
+    }
+
+    fun clearBrandSearch() {
+        searchBrands("")
+        brandInputRevision++
     }
 
     fun visibleBrandGroups() = matchingBrandGroups(brands, brandQuery)
@@ -188,10 +236,15 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             val parents = matchingBrands(brands.filter { it.parentId != null }, query).mapNotNull { it.parentId }
             expandedBrands = expandedBrands + parents
         }
+        if (brandMode == BrandMode.MANAGE) {
+            directoryQuery = brandQuery
+            directoryExpanded = expandedBrands
+        }
     }
 
     fun toggleBrandGroup(id: Long) {
         expandedBrands = if (id in expandedBrands) expandedBrands - id else expandedBrands + id
+        if (brandMode == BrandMode.MANAGE) directoryExpanded = expandedBrands
     }
 
     fun actOnBrand(item: BrandEntry) {
@@ -245,8 +298,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         backend.saveBrand(item.id, item.parentId, item.name, item.alias, item.spelling)
         brands = backend.brands()
         item.parentId?.let { expandedBrands = expandedBrands + it }
-        brandQuery = ""
-        go(Screen.BRANDS)
+        directoryExpanded = expandedBrands
+        brandNotice = "已保存「${item.name.trim()}」。"
+        go(Screen.CATEGORIES)
     }
 
     fun confirmDeleteBrand(item: BrandEntry) {
@@ -256,7 +310,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
                 brands = backend.brands()
                 filter = filter.copy(brands = filter.brands - item.id, series = filter.series - item.id)
                 expandedBrands = expandedBrands - item.id
-                go(Screen.BRANDS)
+                directoryExpanded = expandedBrands
+                brandNotice = "已删除「${item.name}」。"
+                go(Screen.CATEGORIES)
                 refresh()
             }
         }
@@ -285,7 +341,10 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     }
 
     /** 切换底栏页面，分类列表使用已载入的分类树。 */
-    fun tab(target: Screen) = go(target)
+    fun tab(target: Screen) {
+        if (target == Screen.CATEGORIES && brandDirectory) showDirectory(true)
+        go(target)
+    }
 
     fun keyword(value: String) {
         if (filter.keyword == value) return
@@ -299,22 +358,30 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         searchReset++
     }
 
-    /** 同时清除关键词与筛选项，保留排序并重建搜索输入框。 */
+    /** 只清除已应用筛选，保留名称输入和排序。 */
     fun clearSearch() {
-        updateFilter(CatalogFilter(sort = filter.sort))
-        searchReset++
+        updateFilter(CatalogFilter(keyword = filter.keyword, sort = filter.sort))
     }
 
-    fun nextSort() {
-        filter = filter.copy(sort = CatalogSort.entries[(filter.sort.ordinal + 1) % CatalogSort.entries.size])
-        homeOffset = 0f
-        refresh()
+    fun selectSort(sort: CatalogSort) {
+        sortMenu = false
+        if (filter.sort != sort) updateFilter(filter.copy(sort = sort))
     }
 
     fun filterPage() {
         filterDraft = FilterDraft(filter.categories, filter.colors, filter.dateFrom, filter.dateTo,
             filter.priceFrom?.let(::moneyInput).orEmpty(), filter.priceTo?.let(::moneyInput).orEmpty(), filter.brands, filter.series)
+        filterTypeQuery = ""
+        filterTypesExpanded = false
         go(Screen.FILTER)
+    }
+
+    fun resetFilterDraft() {
+        filterDraft = FilterDraft()
+        filterInputRevision++
+        filterTypeQuery = ""
+        error = ""
+        inputProblem = null
     }
 
     fun filterDate(from: Boolean) = execute {
@@ -324,22 +391,19 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     }
 
     fun toggleFilterCategory(category: Category) {
-        val children = categories.filter { it.parentId == category.id }.map { it.id }.toSet()
         val current = filterDraft.categoryIds
-        val next = if (category.parentId == null) {
-            if (category.id in current || children.isNotEmpty() && current.containsAll(children)) current - category.id - children
-            else current - children + category.id
-        } else if (category.parentId in current) {
-            current - category.parentId + (categories.filter { it.parentId == category.parentId }.map { it.id }.toSet() - category.id)
-        } else if (category.id in current) current - category.id else current + category.id
+        val next = if (category.id in current) current - category.id else current + category.id
         filterDraft = filterDraft.copy(categoryIds = next)
     }
 
-    fun applyFilter() = execute {
+    fun applyFilter() = execute(blocking = true) {
+        inputProblem = FormProblem.PRICE
         val from = parseMoney(filterDraft.priceFrom)
         val to = parseMoney(filterDraft.priceTo)
         checkRange(from, to, "价格区间")
+        inputProblem = FormProblem.DATE
         checkRange(filterDraft.dateFrom, filterDraft.dateTo, "日期区间")
+        inputProblem = null
         filter = filter.copy(categories = filterDraft.categoryIds, dateFrom = filterDraft.dateFrom, dateTo = filterDraft.dateTo,
             priceFrom = from, priceTo = to, colors = filterDraft.colors, brands = filterDraft.brandIds, series = filterDraft.seriesIds)
         homeOffset = 0f
@@ -353,11 +417,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         refresh()
     }
 
-    fun changeGroup(id: Long) {
-        collapsedGroups = if (id in collapsedGroups) collapsedGroups - id else collapsedGroups + id
-    }
-
-    fun refresh(debounce: Boolean = false, more: Boolean = false) {
+    fun refresh(debounce: Boolean = false, more: Boolean = false, keepLoaded: Boolean = false) {
         queryJob?.cancel()
         val current = filter
         queryJob = scope.launch {
@@ -365,7 +425,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             queryFailed = false
             try {
                 if (debounce) delay(180)
-                readPage(current, more)
+                readPage(current, more, keepLoaded)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -376,8 +436,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         }
     }
 
-    private suspend fun readPage(current: CatalogFilter, more: Boolean) {
-        val page = backend.search(current, if (more) garments.size else 0, 40)
+    private suspend fun readPage(current: CatalogFilter, more: Boolean, keepLoaded: Boolean = false) {
+        val page = backend.search(current, if (more) garments.size else 0, if (keepLoaded) maxOf(40, garments.size) else 40)
         garments = if (more) (garments + page.items).distinctBy { it.id } else page.items
         resultCount = page.total
     }
@@ -391,13 +451,25 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun editor(item: Garment? = null) {
         returnFromEdit = screen
+        if (screen == Screen.DETAIL) rememberDetailPhoto() else detailPhotoAnchor = null
+        expandedEditor = emptySet()
         beginDraft(item ?: Garment(), Screen.EDIT)
+    }
+
+    fun toggleEditorSection(section: EditorSection) {
+        expandedEditor = if (section in expandedEditor) expandedEditor - section else expandedEditor + section
     }
 
     /** 从已保存的档案建立独立的相册草稿。 */
     fun album() {
         val item = selected ?: return
+        rememberDetailPhoto()
         beginDraft(item, Screen.ALBUM)
+        pictureIndex = detailPhotoAnchor?.second ?: 0
+    }
+
+    private fun rememberDetailPhoto() {
+        detailPhotoAnchor = selected?.photos?.getOrNull(pictureIndex) to pictureIndex
     }
 
     private fun beginDraft(item: Garment, target: Screen) {
@@ -510,16 +582,28 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         analysisJob?.join()
         val current = draft ?: return@execute
         val item = current.garment
+        inputProblem = FormProblem.NAME
         if (item.name.isBlank()) throw WardrobeError("请填写衣物名称。")
-        if (categories.none { it.id == item.categoryId && it.parentId != null }) throw WardrobeError("请选择衣物种类。")
-        val validated = item.copy(size = item.size?.trim()?.ifEmpty { null },
-            purchasedOn = validateDate(item.purchasedOn.orEmpty()), price = makePrice(item.price.mode,
-            current.full, current.deposit, current.balance, current.balanceUnknown))
+        inputProblem = FormProblem.TYPE
+        if (categories.none { it.id == item.categoryId }) throw WardrobeError("请选择衣物种类。")
+        val (date, price) = try {
+            inputProblem = FormProblem.DATE
+            val date = validateDate(item.purchasedOn.orEmpty())
+            inputProblem = FormProblem.PRICE
+            date to makePrice(item.price.mode, current.full, current.deposit, current.balance, current.balanceUnknown)
+        } catch (invalid: WardrobeError) {
+            expandedEditor = expandedEditor + EditorSection.PURCHASE
+            throw invalid
+        }
+        inputProblem = null
+        val validated = item.copy(name = item.name.trim(), size = item.size?.trim()?.ifEmpty { null }, purchasedOn = date, price = price)
         val id = backend.save(validated)
         val wearCount = selected?.takeIf { it.id == id }?.wearCount ?: validated.wearCount
         selected = validated.copy(id = id, wearCount = wearCount)
-        finishDraft(returnFromEdit)
-        refresh()
+        if (item.id == 0L) openedFrom = returnFromEdit
+        finishDraft(Screen.DETAIL)
+        collections.refreshAfterGarment(openedFrom)
+        refresh(keepLoaded = true)
     }
 
     /** 等待封面识别结束后保存相册，并更新详情和衣柜列表。 */
@@ -530,7 +614,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             selected = backend.saveAlbum(item.id, item.photos, item.colors, item.manualColors)
         }
         finishDraft(Screen.DETAIL)
-        refresh()
+        collections.refreshAfterGarment(openedFrom)
+        refresh(keepLoaded = true)
     }
 
     fun openWearEditor() {
@@ -568,34 +653,38 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     fun deleteGarment() {
         val item = selected ?: return
         confirmation = Confirmation("删除衣物？", "删除「${item.name}」及其档案照片，此操作无法撤销。", "确认删除") {
-            execute(blocking = true) { backend.delete(item.id); selected = null; go(openedFrom); refresh() }
+            execute(blocking = true) {
+                backend.delete(item.id)
+                selected = null
+                collections.refreshAfterGarment(openedFrom)
+                go(openedFrom)
+                refresh(keepLoaded = true)
+            }
         }
     }
 
     /** 打开分类草稿。已有种类按需读取件数，录入来源在保存后选中新项。 */
-    fun categoryEditor(value: Category? = null, parent: Long? = value?.parentId, fromEditor: Boolean = false) {
-        categoryDraft = CategoryDraft(value?.id, parent, value?.name.orEmpty(), fromEditor)
+    fun categoryEditor(value: Category? = null, fromEditor: Boolean = false) {
+        categoryDraft = CategoryDraft(value?.id, value?.name.orEmpty(), fromEditor)
         managedCategoryCount = null
         go(if (value == null) Screen.NEW_CATEGORY else Screen.EDIT_CATEGORY)
-        if (value?.parentId != null) execute {
+        if (value != null) execute {
             val count = backend.categoryCount(value.id)
             if (screen == Screen.EDIT_CATEGORY && categoryDraft.id == value.id) managedCategoryCount = count
         }
     }
 
-    /** 保存分类身份和名称，新增种类会展开其分组或回填到衣物草稿。 */
+    /** 保存种类身份和名称，从录入新建时回填到衣物草稿。 */
     fun saveCategory() = execute(blocking = true) {
         val value = categoryDraft
-        val id = backend.saveCategory(value.id, value.parentId, value.name)
+        val id = backend.saveCategory(value.id, value.name)
         categories = backend.categories()
-        if (value.id == null && value.parentId != null) collapsedGroups -= value.parentId
         if (value.fromEditor) selectCategory(id) else go(Screen.CATEGORIES)
     }
 
-    /** 按指定或正在编辑的分类 ID 核查子类和引用，再提供确认或迁移入口。 */
+    /** 核查正在编辑的种类是否被引用，再提供确认或迁移入口。 */
     fun requestDeleteCategory(id: Long? = categoryDraft.id) = execute(blocking = true) {
         val category = categories.find { it.id == id } ?: return@execute
-        if (categories.any { it.parentId == category.id }) throw WardrobeError("请先处理此分组下的二级种类。")
         val count = backend.categoryCount(category.id)
         managedCategoryCount = count
         if (count > 0) {
@@ -613,19 +702,20 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         categories = backend.categories()
         moving = null
         replacementId = null
-        collapsedGroups -= category.id
         filter = filter.copy(categories = filter.categories - category.id)
         go(Screen.CATEGORIES)
         refresh()
     }
 
     /** 切换页面前关闭仅在当前详情页有效的操作菜单。 */
-    fun go(target: Screen) { error = ""; detailMenu = false; screen = target }
+    fun go(target: Screen) { error = ""; inputProblem = null; detailMenu = false; screen = target }
 
     /** 优先关闭当前弹层，再按页面来源回退或处理未保存草稿。 */
     fun back() {
         if (busy) return
         if (confirmation != null) { confirmation = null; return }
+        if (collections.confirmGroupDelete) { collections.cancelGroupDelete(); return }
+        if (sortMenu) { sortMenu = false; return }
         if (mediaMenu) { closePhotoMenu(); return }
         if (detailMenu) { detailMenu = false; return }
         when (screen) {
@@ -635,17 +725,16 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER -> go(Screen.HOME)
             Screen.THEMES -> go(Screen.SETTINGS)
             Screen.BRANDS -> backFromBrands()
-            Screen.BRAND_EDIT -> go(Screen.BRANDS)
+            Screen.BRAND_EDIT -> go(Screen.CATEGORIES)
             Screen.PHOTO -> go(returnFromPhoto)
             Screen.PICK_CATEGORY, Screen.COLORS -> go(Screen.EDIT)
-            Screen.NEW_CATEGORY, Screen.EDIT_CATEGORY -> {
-                val parent = categories.find { it.id == categoryDraft.parentId }
-                when {
-                    categoryDraft.fromEditor -> go(Screen.PICK_CATEGORY)
-                    categoryDraft.id == null && parent != null -> categoryEditor(parent)
-                    else -> go(Screen.CATEGORIES)
-                }
-            }
+            Screen.NEW_CATEGORY, Screen.EDIT_CATEGORY -> go(if (categoryDraft.fromEditor) Screen.PICK_CATEGORY else Screen.CATEGORIES)
+            Screen.GROUPS, Screen.SPENDING -> go(Screen.HOME)
+            Screen.GROUP_DETAIL -> go(Screen.GROUPS)
+            Screen.GROUP_EDIT -> collections.backFromGroupEdit()
+            Screen.GROUP_SLOT -> go(Screen.GROUP_DETAIL)
+            Screen.GARMENT_SELECTION -> collections.leaveSelection()
+            Screen.SPENDING_GROUPS -> go(Screen.SPENDING)
             Screen.MOVE_CATEGORY -> {
                 moving = null
                 replacementId = null
@@ -668,7 +757,11 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         originalDraft = null
         val cleanup = recentImports.toList()
         recentImports.clear()
-        pictureIndex = 0
+        val photos = selected?.photos.orEmpty()
+        pictureIndex = if (target == Screen.DETAIL) detailPhotoAnchor?.let { (photo, index) ->
+            photos.indexOf(photo).takeIf { it >= 0 } ?: index.coerceIn(0, photos.lastIndex.coerceAtLeast(0))
+        } ?: 0 else 0
+        detailPhotoAnchor = null
         go(target)
         if (cleanup.isNotEmpty()) backend.releaseDraft(cleanup)
     }

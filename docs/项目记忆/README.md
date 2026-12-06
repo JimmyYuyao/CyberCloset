@@ -7,6 +7,7 @@
 | 决策 | [决策与错误共用版本化项目记忆](决策/versioned-project-memory.md) | OpenSpec、Git 暂存区、Agent 交接 | `complete-development-spec` · `DEC-01` | 生效 |
 | 决策 | [Kuikly 按钮让文字行盒决定高度](决策/kuikly-content-sized-controls.md) | Android、中文截字、导航、按钮、大字号 | `wardrobe-visual-redesign` · `DEC-01` | 生效 |
 | 决策 | [先写入新媒体，再提交关联数据](决策/transactional-media-restore.md) | Room、照片、ZIP、异步恢复、失败回滚 | `wardrobe-catalog-backup-guide` · `DEC-03` | 生效 |
+| 决策 | [数据库升级和旧备份沿用同一个转换](决策/legacy-catalog-conversion.md) | Room、ZIP 版本、种类扁平化、稳定 ID | `wardrobe-groups-and-spending` · `DEC-01` | 生效 |
 | 错误 | [OpenSpec 严格校验报需求正文过长](错误/openspec-long-requirement.md) | OpenSpec 2.2.0、`--strict`、正文超过 500 字符 | `complete-development-spec` · `ERR-01` | 已验证 |
 | 错误 | [Kuikly Android 渲染器启动时找不到 RecyclerView](错误/kuikly-recyclerview-runtime.md) | Android、Kuikly、RecyclerView、NoClassDefFoundError | `wardrobe-catalog` · `ERR-03` | 已验证 |
 | 错误 | [Kuikly 列表项必须生成一个根节点](错误/kuikly-vfor-single-child.md) | Kuikly、vfor、each、子节点数量 | `simplify-category-labels` · `ERR-02` | 已验证 |

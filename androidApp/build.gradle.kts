@@ -14,8 +14,8 @@ android {
         applicationId = "com.wardrobe.app"
         minSdk = 23
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.2.2"
+        versionCode = 7
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

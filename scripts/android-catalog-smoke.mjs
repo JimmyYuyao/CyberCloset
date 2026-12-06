@@ -30,7 +30,9 @@ async function find(title, clickable = false, requireEnabled = false) {
   for (let attempt = 0; attempt < (requireEnabled ? 8 : 4); attempt++) {
     seen = await nodes()
     const candidates = seen.filter(node => titles.some(value => match(node, value)) && (!requireEnabled || node.includes('enabled="true"')))
-    const node = clickable ? candidates.find(value => value.includes('clickable="true"')) ?? candidates[0] : candidates[0]
+    const node = clickable ? candidates.find(value => value.includes('clickable="true"') &&
+      titles.some(title => value.includes(`content-desc="${title}"`))) ??
+      candidates.find(value => value.includes('clickable="true"')) ?? candidates[0] : candidates[0]
     if (node) return node
   }
   const labels = seen.flatMap(node => [...node.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map(result => result[1]))
@@ -89,8 +91,7 @@ async function verifyMedia() {
   await tap('衬衣')
   await tap('保存衣物')
   await find(photoName)
-  await find(`${photoName}的封面`)
-  await tap(photoName)
+  await find('管理相册 · 1 张')
   await tap('更多')
   await tap('删除衣物')
   await tap('确认删除')
@@ -108,13 +109,15 @@ async function verifyCatalog() {
   await tap('衬衣')
   await tap('保存衣物')
   await find(name)
-  console.log('录入和列表刷新通过。')
+  await tap('‹ 返回')
+  await find(name)
+  console.log('录入、保存后详情与列表刷新通过。')
 
   await tap('搜索名称')
   run('shell', 'input', 'text', `Unmatched${name}`)
   run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
   await find('没有符合条件的衣物')
-  await tap('清除筛选')
+  await tap('清除搜索')
   await find(name)
   console.log('无结果状态与清除条件通过。')
 
@@ -167,126 +170,84 @@ async function verifyCatalog() {
   console.log('冷启动恢复档案与主题、取消删除和确认删除通过。')
 }
 
-async function addTopCategory(title) {
-  await tap('为上装添加种类')
-  await find('新增种类')
-  await tap('分类名称')
-  run('shell', 'input', 'text', title)
-  await find(title)
+async function setText(title, value) {
+  await tap(title)
+  run('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END', ...Array(40).fill('KEYCODE_DEL'))
+  run('shell', 'input', 'text', value)
   run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-  await tap('保存分类')
+}
+
+async function addType(title) {
+  await tap('新增种类')
+  await setText('种类名称', title)
+  await tap('保存种类')
+  await setText('搜索种类', title)
   await find(title)
 }
 
 async function verifyCategories() {
   const original = `QA${name.slice(-7)}`
   const renamed = `${original}Edit`
-  const empty = `${original}Empty`
-
   await tap('分类')
-  await tap('收起上装')
-  await find('展开上装')
-  assert.equal((await nodes()).some(node => match(node, '衬衣')), false)
-  await tap('展开上装')
-  await tap('删除上装分组')
-  await find('请先处理此分组下的二级种类。')
-  await addTopCategory(original)
-  const list = await nodes()
-  assert.equal(list.filter(node => match(node, original) && node.includes('clickable="true"')).length, 1)
-  assert.equal(list.some(node => match(node, `改名 ${original}`) || match(node, `删除 ${original}`)), false)
-
+  await tap('衣物种类')
+  await addType(original)
+  assert.equal((await nodes()).filter(node => match(node, original) && node.includes('clickable="true"') && !node.includes('class="android.widget.EditText"')).length, 1)
   await tap(original)
-  await find('所属分组 · 上装')
   await find('0 件衣物')
   await tap('‹ 返回')
   await tap('衣柜')
   await tap(['添加第一件衣物', '＋ 添加衣物'])
-  await tap('衣物名称 *')
-  run('shell', 'input', 'text', name)
-  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+  await setText('衣物名称 *', name)
   await tap('种类 · 请选择种类')
+  await setText('搜索种类', original)
   await tap(original)
   await tap('保存衣物')
   await find(name)
-
+  await tap('‹ 返回')
   await tap('分类')
   await tap(original)
   await find('1 件衣物')
-  await tap('分类名称')
-  run('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
-  run('shell', 'input', 'text', 'Edit')
-  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-  await tap('保存分类')
-  await find(renamed)
-  assert.equal((await nodes()).some(node => match(node, original)), false)
+  await setText('种类名称', renamed)
+  await tap('保存种类')
   await tap(renamed)
   await find('1 件衣物')
   await tap('删除种类')
   await find('迁移衣物')
   await tap('‹ 返回')
   await find('管理种类')
-  await find('1 件衣物')
   await tap('删除种类')
-  await tap('上装 / 衬衣')
+  await tap('衬衣')
   await tap('迁移并删除分类')
-  await find('上装')
-  assert.equal((await nodes()).some(node => match(node, renamed)), false)
+  await find('没有匹配的种类。')
   await tap('衣柜')
   await tap(name)
-  await find('上装 / 衬衣')
+  await find('衬衣')
   await tap('更多')
   await tap('删除衣物')
   await tap('确认删除')
   await find('我的衣柜')
-
-  await tap('分类')
-  await addTopCategory(empty)
-  await tap(empty)
-  await tap('删除种类')
-  await tap('取消')
-  await find('管理种类')
-  await tap('删除种类')
-  await tap('确认删除分类')
-  await find('上装')
-  assert.equal((await nodes()).some(node => match(node, empty)), false)
-  console.log('单标签、分组折叠、改名保留关联、取消和确认删除、迁移衣物均通过。')
+  console.log('单层种类新增、改名、删除及迁移保留原档案通过。')
 }
 
 async function verifyGroupControls() {
   const title = `Group${name.slice(-7)}`
   const renamed = `${title}Edit`
-  await tap('分类')
-  await tap('＋ 新增分组')
-  await find('新增分组')
-  await tap('分类名称')
-  run('shell', 'input', 'text', title)
-  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-  await tap('保存分类')
-  const reveal = async target => {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const tree = await nodes()
-      if (tree.some(node => match(node, target))) return
-      run('shell', 'input', 'swipe', '490', '1320', '490', '550', '350')
-    }
-    throw new Error(`找不到分组操作「${target}」。`)
-  }
-  await reveal(`编辑${title}分组`)
-  await tap(`编辑${title}分组`)
-  await find('管理分组')
-  await tap('分类名称')
-  run('shell', 'input', 'keyevent', 'KEYCODE_MOVE_END')
-  run('shell', 'input', 'text', 'Edit')
-  run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-  await tap('保存分类')
-  await reveal(`删除${renamed}分组`)
-  await tap(`删除${renamed}分组`)
-  await find('删除分类？')
+  await tap('分组')
+  await tap('新建分组')
+  await setText('分组名称', title)
+  await tap('保存分组')
+  await find(title)
+  await tap('编辑分组')
+  await setText('分组名称', renamed)
+  await tap('保存分组')
+  await find(renamed)
+  await tap('删除分组')
   await tap('取消')
   await find(renamed)
-  await tap(`删除${renamed}分组`)
-  await tap('确认删除分类')
+  await tap('删除分组')
+  await tap('确认删除分组')
   assert.equal((await nodes()).some(node => match(node, renamed)), false)
-  console.log('一级分组的直接编辑、取消删除、确认删除通过。')
+  console.log('普通衣物分组的增改、取消删除和确认删除通过。')
 }
 
 try {
