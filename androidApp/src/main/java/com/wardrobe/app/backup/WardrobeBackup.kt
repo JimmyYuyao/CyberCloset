@@ -1,0 +1,316 @@
+package com.wardrobe.app.backup
+
+import android.content.Context
+import android.content.ContentValues
+import android.database.Cursor
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.room.Room
+import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.wardrobe.app.mediaLock
+import com.wardrobe.app.storage.WardrobeDatabase
+import com.wardrobe.app.storage.WardrobeStore
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** 用于在确认恢复前展示备份的来源和内容。 */
+internal data class BackupSummary(
+    val timestamp: Long,
+    val sourceVersion: String,
+    val garments: Int,
+    val photos: Int,
+    val brands: Int,
+    val series: Int,
+)
+/** 表示可向用户直接说明的备份校验失败。 */
+internal class BackupRejected(message: String) : IllegalArgumentException(message)
+/** 持有通过校验的备份记录与本次导入的私有暂存目录。 */
+internal data class PreparedWardrobe(val folder: File, val rows: JSONObject, val summary: BackupSummary)
+
+/** 将设备备份处理限制在专用暂存目录及固定的本地衣柜表。 */
+internal class WardrobeBackup(private val context: Context, private val store: WardrobeStore) {
+    private val media = File(context.filesDir, "wardrobe-photos")
+    private val stageRoot = File(context.filesDir, "wardrobe-restore")
+
+    /** 获取能与备份文件一并展示的目标数据状态。 */
+    suspend fun hasUserData(): Boolean {
+        store.categories()
+        store.brands()
+        val legacy = context.getSharedPreferences("wardrobe-appearance", Context.MODE_PRIVATE)
+        store.migrateAppearance(legacy.getString("theme", null),
+            legacy.getInt("grid-columns", 3).takeIf { legacy.contains("grid-columns") })
+        val present = snapshot(store.db)
+        if (present.rows("garment").length() > 0 || present.rows("appearance_preference").length() > 0) return true
+        val fresh = Room.inMemoryDatabaseBuilder(context, WardrobeDatabase::class.java).build()
+        return try {
+            val empty = WardrobeStore(fresh)
+            empty.categories()
+            empty.brands()
+            val initial = snapshot(fresh)
+            listOf("category", "brand_entry").any { present.rows(it).toString() != initial.rows(it).toString() }
+        } finally {
+            fresh.close()
+        }
+    }
+
+    /** 写完并关闭整个 ZIP 后返回导出摘要，媒体在写入期间与快照保持一致。 */
+    suspend fun export(uri: Uri): BackupSummary = mediaLock.withLock {
+        store.categories()
+        store.brands()
+        val rows = snapshot(store.db)
+        val exportedAt = System.currentTimeMillis()
+        val sourceVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        val files = mediaNames(rows)
+        val json = rows.toString().toByteArray(Charsets.UTF_8)
+        val manifest = JSONObject().put("format", "CyberCloset").put("version", 1)
+            .put("exportedAt", exportedAt).put("applicationVersion", sourceVersion)
+            .put("records", sha256(json.inputStream()))
+        val digests = JSONObject()
+        val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw BackupRejected("无法打开导出位置。")
+        ZipOutputStream(output.buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry("wardrobe.json"))
+            zip.write(json)
+            zip.closeEntry()
+            for (name in files) {
+                val file = File(media, name)
+                if (!file.isFile) throw BackupRejected("当前衣柜有照片文件无法读取。")
+                digests.put(name, file.inputStream().use(::sha256))
+                zip.putNextEntry(ZipEntry("photos/$name"))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+            manifest.put("photos", digests)
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        summary(rows, exportedAt, sourceVersion)
+    }
+
+    /** 解包并核对备份格式、记录约束及图片后返回可预览的暂存对象。 */
+    suspend fun prepare(uri: Uri): PreparedWardrobe {
+        if (!stageRoot.exists() && !stageRoot.mkdirs()) throw BackupRejected("无法创建恢复暂存目录。")
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        stageRoot.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+        val stage = File(stageRoot, UUID.randomUUID().toString())
+        if (!stage.mkdir()) throw BackupRejected("无法保存恢复暂存文件。")
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw BackupRejected("无法打开备份文件。")
+            var uncompressed = 0L
+            val seen = mutableSetOf<String>()
+            ZipInputStream(input.buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val path = entry.name
+                    val filename = path.removePrefix("photos/")
+                    val photo = path.startsWith("photos/") && photoName.matches(filename)
+                    if (entry.isDirectory || !seen.add(path) || (!photo && path !in recordFiles)) {
+                        throw BackupRejected("备份包含未知或重复的文件。")
+                    }
+                    val max = if (photo) 32L * 1024 * 1024 else 64L * 1024 * 1024
+                    val written = File(stage, filename).outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var count = 0L
+                        while (true) {
+                            val n = zip.read(buffer)
+                            if (n < 0) break
+                            count += n
+                            uncompressed += n
+                            if (count > max || uncompressed > 4L * 1024 * 1024 * 1024) throw BackupRejected("备份解包超过支持的大小。")
+                            output.write(buffer, 0, n)
+                        }
+                        count
+                    }
+                    if (written == 0L) throw BackupRejected("备份包含空文件。")
+                    zip.closeEntry()
+                }
+            }
+            if (!seen.containsAll(recordFiles)) throw BackupRejected("此文件缺少衣柜备份清单。")
+            val manifest = JSONObject(File(stage, "manifest.json").readText())
+            if (manifest.getString("format") != "CyberCloset" || manifest.getInt("version") != 1) {
+                throw BackupRejected("此备份格式或版本不受支持。")
+            }
+            val records = File(stage, "wardrobe.json")
+            if (records.inputStream().use(::sha256) != manifest.getString("records")) throw BackupRejected("衣柜记录的校验失败。")
+            val rows = JSONObject(records.readText())
+            val files = mediaNames(rows)
+            val checks = manifest.getJSONObject("photos")
+            if (files.toSet() != checks.keys().asSequence().toSet() ||
+                files.map { "photos/$it" }.toSet() != seen - recordFiles) throw BackupRejected("备份中的照片不完整。")
+            for (name in files) {
+                val file = File(stage, name)
+                if (file.inputStream().use(::sha256) != checks.getString(name)) throw BackupRejected("照片校验失败。")
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192) throw BackupRejected("备份含不可读取的照片。")
+            }
+            val verification = Room.inMemoryDatabaseBuilder(context, WardrobeDatabase::class.java).build()
+            try {
+                replaceRows(verification, rows)
+            } finally {
+                verification.close()
+            }
+            val sourceVersion = manifest.getString("applicationVersion")
+            return PreparedWardrobe(stage, rows, summary(rows, manifest.getLong("exportedAt"), sourceVersion))
+        } catch (failure: Throwable) {
+            stage.deleteRecursively()
+            throw failure
+        }
+    }
+
+    /** 先完成新照片，再用一个数据库事务切换记录与偏好，旧照片随后清理。 */
+    suspend fun restore(prepared: PreparedWardrobe) = mediaLock.withLock {
+        val originalKeys = store.photoKeys()
+        if (!media.exists() && !media.mkdirs()) throw BackupRejected("无法创建照片存储目录。")
+        val created = mutableListOf<File>()
+        val rows = JSONObject(prepared.rows.toString())
+        val photos = rows.rows("photo")
+        var committed = false
+        try {
+            for (i in 0 until photos.length()) {
+                val record = photos.getJSONObject(i)
+                val old = record.getString("photoKey")
+                val new = UUID.randomUUID().toString()
+                for (suffix in photoSuffixes) {
+                    val file = File(media, new + suffix)
+                    created += file
+                    File(prepared.folder, old + suffix).inputStream().use { input ->
+                        file.outputStream().use { output ->
+                            input.copyTo(output)
+                            output.fd.sync()
+                        }
+                    }
+                }
+                record.put("photoKey", new)
+            }
+            replaceRows(store.db, rows)
+            committed = true
+        } finally {
+            if (!committed) {
+                // 若协程在事务结束边缘取消，以数据库中的引用为准。
+                val existing = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { store.photoKeys() }
+                created.filterNot { it.name.substringBefore('.') in existing }.forEach(File::delete)
+            }
+        }
+        for (key in originalKeys) for (suffix in photoSuffixes) File(media, key + suffix).delete()
+        prepared.folder.deleteRecursively()
+        Unit
+    }
+
+    private suspend fun snapshot(db: WardrobeDatabase): JSONObject = db.withTransaction {
+        val sql = db.openHelper.writableDatabase
+        JSONObject().apply {
+            for ((name, _) in tables) {
+                put(name, JSONArray().apply {
+                    sql.query("SELECT * FROM $name ORDER BY rowid").use { cursor ->
+                        while (cursor.moveToNext()) put(JSONObject().apply {
+                            for (i in 0 until cursor.columnCount) {
+                                val value = when (cursor.getType(i)) {
+                                    Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(i)
+                                    Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
+                                    else -> cursor.getString(i)
+                                }
+                                put(cursor.getColumnName(i), value)
+                            }
+                        })
+                    }
+                })
+            }
+        }
+    }
+
+    private suspend fun replaceRows(db: WardrobeDatabase, rows: JSONObject) = db.withTransaction {
+        val sql = db.openHelper.writableDatabase
+        for ((name, hierarchical) in tables.reversed()) {
+            if (hierarchical) sql.execSQL("DELETE FROM $name WHERE parentId IS NOT NULL")
+            sql.execSQL("DELETE FROM $name")
+        }
+        if (rows.keys().asSequence().toSet() != tables.map { it.first }.toSet()) throw BackupRejected("备份记录类型不完整。")
+        for ((name, hierarchical) in tables) {
+            val schema = sql.query("PRAGMA table_info($name)").use { cursor ->
+                buildMap {
+                    while (cursor.moveToNext()) put(cursor.getString(1), cursor.getString(2))
+                }
+            }
+            val data = rows.rows(name)
+            val records = (0 until data.length()).map(data::getJSONObject)
+            val ordered = if (hierarchical) records.sortedBy { !it.isNull("parentId") } else records
+            for (row in ordered) {
+                if (row.keys().asSequence().toSet() != schema.keys) throw BackupRejected("备份记录字段不完整。")
+                val values = ContentValues(schema.size)
+                for ((column, type) in schema) {
+                    val value = row.get(column)
+                    when {
+                        value == JSONObject.NULL -> values.putNull(column)
+                        type == "INTEGER" && (value is Int || value is Long) -> values.put(column, (value as Number).toLong())
+                        type == "TEXT" && value is String -> values.put(column, value)
+                        else -> throw BackupRejected("备份记录字段类型有误。")
+                    }
+                }
+                sql.insert(name, android.database.sqlite.SQLiteDatabase.CONFLICT_ABORT, values)
+            }
+        }
+        validateRelations(sql)
+        for (marker in listOf("category-seed", "brand-seed", "appearance-migrated")) {
+            sql.execSQL("INSERT OR IGNORE INTO catalog_metadata (`key`) VALUES (?)", arrayOf(marker))
+        }
+    }
+
+    private fun validateRelations(sql: SupportSQLiteDatabase) {
+        val checks = listOf(
+            "SELECT 1 FROM garment g JOIN category c ON g.categoryId=c.id WHERE c.parentId IS NULL OR g.wearCount < 0 OR trim(g.name)=''",
+            "SELECT 1 FROM garment g LEFT JOIN brand_entry b ON g.brandId=b.id LEFT JOIN brand_entry s ON g.seriesId=s.id WHERE b.parentId IS NOT NULL OR (g.seriesId IS NOT NULL AND (g.brandId IS NULL OR s.parentId IS NOT g.brandId))",
+            "SELECT 1 FROM brand_entry s JOIN brand_entry b ON s.parentId=b.id WHERE b.parentId IS NOT NULL",
+            "SELECT 1 FROM category s JOIN category b ON s.parentId=b.id WHERE b.parentId IS NOT NULL",
+            "SELECT 1 FROM photo GROUP BY garmentId HAVING count(*) > 5 OR min(position) <> 0 OR max(position) <> count(*)-1",
+            "SELECT 1 FROM garment WHERE (priceMode NOT IN ('NONE','FULL','SPLIT')) OR (priceMode = 'FULL' AND full IS NULL) OR (priceMode = 'SPLIT' AND deposit IS NULL) OR full < 0 OR deposit < 0 OR balance < 0",
+            "SELECT 1 FROM garment_color WHERE color NOT IN ('BLACK','WHITE','GRAY','RED','PINK','ORANGE','YELLOW','GREEN','BLUE','PURPLE','BROWN','BEIGE')",
+        )
+        for (query in checks) if (sql.query("$query LIMIT 1").use { it.moveToFirst() }) throw BackupRejected("备份包含无效的衣柜记录。")
+    }
+
+    private fun summary(rows: JSONObject, time: Long, sourceVersion: String): BackupSummary {
+        val brandRows = rows.rows("brand_entry")
+        val brands = (0 until brandRows.length()).count { brandRows.getJSONObject(it).isNull("parentId") }
+        return BackupSummary(time, sourceVersion, rows.rows("garment").length(), rows.rows("photo").length(),
+            brands, brandRows.length() - brands)
+    }
+
+    private fun mediaNames(rows: JSONObject): List<String> {
+        val photos = rows.rows("photo")
+        val keys = (0 until photos.length()).map { photos.getJSONObject(it).getString("photoKey") }
+        if (keys.distinct().size != keys.size || keys.any { !photoKey.matches(it) }) throw BackupRejected("备份照片编号无效。")
+        return keys.flatMap { id -> photoSuffixes.map { id + it } }
+    }
+
+    private fun JSONObject.rows(name: String) = getJSONArray(name)
+
+    private fun sha256(input: InputStream): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+        return digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    }
+
+    private companion object {
+        val photoKey = Regex("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+        val photoName = Regex("${photoKey.pattern}(?:\\.thumb)?\\.jpg")
+        val photoSuffixes = listOf(".jpg", ".thumb.jpg")
+        val recordFiles = setOf("wardrobe.json", "manifest.json")
+        val tables = listOf("category" to true, "brand_entry" to true, "garment" to false,
+            "photo" to false, "garment_color" to false, "catalog_metadata" to false, "appearance_preference" to false)
+    }
+}

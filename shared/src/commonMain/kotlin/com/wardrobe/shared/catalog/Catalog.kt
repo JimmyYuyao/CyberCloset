@@ -46,6 +46,8 @@ data class Garment(
     val size: String? = null,
     val wearCount: Long = 0,
     val manualColors: Boolean = colors.any { it.manual },
+    val brandId: Long? = null,
+    val seriesId: Long? = null,
 )
 
 /** 穿着次数的写入命令，在存储事务内应用到最新值。 */
@@ -82,8 +84,11 @@ data class CatalogFilter(
     val priceTo: Long? = null,
     val colors: Set<ClothingColor> = emptySet(),
     val sort: CatalogSort = CatalogSort.RECENT,
+    val brands: Set<Long> = emptySet(),
+    val series: Set<Long> = emptySet(),
 ) {
     val activeFacets: Int get() = listOf(
+        brands.isNotEmpty(), series.isNotEmpty(),
         categories.isNotEmpty(), dateFrom != null || dateTo != null,
         priceFrom != null || priceTo != null, colors.isNotEmpty(),
     ).count { it }
@@ -156,6 +161,21 @@ interface WardrobeBackend {
 
     /** 打开本机的应用版本和 APK 更新页面，由宿主调度到平台界面线程。 */
     fun openAppUpdate()
+
+    /** 读取品牌和系列及现有衣物的引用件数。 */
+    suspend fun brands(): List<BrandEntry>
+
+    /** 新建或更新指定品牌或系列，返回持久化 ID。 */
+    suspend fun saveBrand(id: Long?, parentId: Long?, name: String, alias: String, spelling: String): Long
+
+    /** 删除无子项且未被衣物引用的品牌或系列。 */
+    suspend fun deleteBrand(id: Long)
+
+    /** 打开 Android 备份与恢复页。 */
+    fun openWardrobeBackup()
+
+    /** 打开 Android 离线图文教程。 */
+    fun openWardrobeGuide()
 
     /** 将页面状态更新排入 Kuikly 线程。调用可来自任意线程。 */
     fun dispatchToPage(task: () -> Unit)

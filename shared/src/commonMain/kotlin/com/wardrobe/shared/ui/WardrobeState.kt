@@ -16,7 +16,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.CoroutineContext
 
-internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT }
+internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_EDIT }
+
+internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER_BRANDS, FILTER_SERIES }
+internal data class BrandDraft(val id: Long?, val parentId: Long?, val name: String, val alias: String, val spelling: String = "")
 
 internal data class GarmentDraft(
     val garment: Garment,
@@ -33,6 +36,8 @@ internal data class FilterDraft(
     val dateTo: String? = null,
     val priceFrom: String = "",
     val priceTo: String = "",
+    val brandIds: Set<Long> = emptySet(),
+    val seriesIds: Set<Long> = emptySet(),
 )
 
 internal data class CategoryDraft(val id: Long? = null, val parentId: Long? = null, val name: String = "", val fromEditor: Boolean = false)
@@ -61,6 +66,14 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         private set
     var categories by pager.observable(emptyList<Category>())
         private set
+    var brands by pager.observable(emptyList<BrandEntry>())
+        private set
+    var brandParent by pager.observable<Long?>(null)
+        private set
+    var brandMode by pager.observable(BrandMode.MANAGE)
+        private set
+    var brandQuery by pager.observable("")
+    var brandDraft by pager.observable(BrandDraft(null, null, "", ""))
     /** 当前管理种类的引用件数，空值表示还未读取。 */
     var managedCategoryCount by pager.observable<Int?>(null)
         private set
@@ -108,6 +121,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     fun start() = execute {
         try {
             categories = backend.categories()
+            brands = backend.brands()
             val persisted = backend.loadTheme()
             theme = WardrobeTheme.entries.firstOrNull { it.id == persisted } ?: WardrobeTheme.SIMPLE
             preferredColumns = WardrobeGrid.preference(backend.loadGridColumns())
@@ -134,6 +148,94 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     /** 从设置打开系统宿主提供的 APK 更新界面。 */
     fun appUpdate() = backend.openAppUpdate()
+
+    /** 打开 Android 本地备份交互。 */
+    fun wardrobeBackup() = backend.openWardrobeBackup()
+
+    /** 打开离线教程。 */
+    fun wardrobeGuide() = backend.openWardrobeGuide()
+
+    fun brandName(id: Long?) = brands.firstOrNull { it.id == id }?.name ?: "未填写"
+
+    /** 在管理、选取及筛选模式间打开同一品牌列表。 */
+    fun showBrands(mode: BrandMode, parent: Long? = null) {
+        brandMode = mode
+        brandParent = parent
+        brandQuery = ""
+        go(Screen.BRANDS)
+        if (mode == BrandMode.MANAGE) execute { brands = backend.brands() }
+    }
+
+    fun visibleBrands(): List<BrandEntry> {
+        val items = when (brandMode) {
+            BrandMode.FILTER_SERIES -> brands.filter { it.parentId != null &&
+                (filterDraft.brandIds.isEmpty() || it.parentId in filterDraft.brandIds) }
+            BrandMode.MANAGE -> if (brandParent == null && brandQuery.isNotBlank()) brands
+                else brands.filter { it.parentId == brandParent }
+            else -> brands.filter { it.parentId == brandParent }
+        }
+        return matchingBrands(items, brandQuery)
+    }
+
+    fun actOnBrand(item: BrandEntry) {
+        when (brandMode) {
+            BrandMode.MANAGE -> if (item.parentId == null) showBrands(brandMode, item.id) else editBrand(item)
+            BrandMode.PICK_BRAND -> {
+                updateGarment { it.copy(brandId = item.id, seriesId = it.seriesId.takeIf { _ -> it.brandId == item.id }) }
+                go(Screen.EDIT)
+            }
+            BrandMode.PICK_SERIES -> {
+                updateGarment { it.copy(seriesId = item.id) }
+                go(Screen.EDIT)
+            }
+            BrandMode.FILTER_BRANDS -> {
+                val current = filterDraft.brandIds
+                val next = if (item.id in current) current - item.id else current + item.id
+                val valid = if (next.isEmpty()) filterDraft.seriesIds else filterDraft.seriesIds.filter { id ->
+                    brands.firstOrNull { it.id == id }?.parentId in next
+                }.toSet()
+                filterDraft = filterDraft.copy(brandIds = next, seriesIds = valid)
+            }
+            BrandMode.FILTER_SERIES -> {
+                val current = filterDraft.seriesIds
+                filterDraft = filterDraft.copy(seriesIds = if (item.id in current) current - item.id else current + item.id)
+            }
+        }
+    }
+
+    fun editBrand(item: BrandEntry? = null) {
+        brandDraft = BrandDraft(item?.id, if (item == null) brandParent else item.parentId,
+            item?.name.orEmpty(), item?.alias.orEmpty(), item?.spelling.orEmpty())
+        go(Screen.BRAND_EDIT)
+    }
+
+    fun saveBrand() = execute(blocking = true) {
+        val item = brandDraft
+        backend.saveBrand(item.id, item.parentId, item.name, item.alias, item.spelling)
+        brands = backend.brands()
+        go(Screen.BRANDS)
+    }
+
+    fun confirmDeleteBrand(item: BrandEntry) {
+        confirmation = Confirmation("删除条目？", "确认删除「${item.name}」？", "确认删除条目") {
+            execute(blocking = true) {
+                backend.deleteBrand(item.id)
+                brands = backend.brands()
+                filter = filter.copy(brands = filter.brands - item.id, series = filter.series - item.id)
+                if (brandParent == item.id) brandParent = null
+                go(Screen.BRANDS)
+                refresh()
+            }
+        }
+    }
+
+    fun backFromBrands() {
+        when (brandMode) {
+            BrandMode.MANAGE -> if (brandParent == null) go(Screen.CATEGORIES) else showBrands(brandMode)
+            BrandMode.PICK_BRAND, BrandMode.PICK_SERIES -> go(Screen.EDIT)
+            BrandMode.FILTER_BRANDS, BrandMode.FILTER_SERIES -> go(Screen.FILTER)
+        }
+    }
 
     fun applyTheme() = execute(blocking = true) {
         backend.storeTheme(previewTheme.id)
@@ -178,7 +280,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun filterPage() {
         filterDraft = FilterDraft(filter.categories, filter.colors, filter.dateFrom, filter.dateTo,
-            filter.priceFrom?.let(::moneyInput).orEmpty(), filter.priceTo?.let(::moneyInput).orEmpty())
+            filter.priceFrom?.let(::moneyInput).orEmpty(), filter.priceTo?.let(::moneyInput).orEmpty(), filter.brands, filter.series)
         go(Screen.FILTER)
     }
 
@@ -206,7 +308,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         checkRange(from, to, "价格区间")
         checkRange(filterDraft.dateFrom, filterDraft.dateTo, "日期区间")
         filter = filter.copy(categories = filterDraft.categoryIds, dateFrom = filterDraft.dateFrom, dateTo = filterDraft.dateTo,
-            priceFrom = from, priceTo = to, colors = filterDraft.colors)
+            priceFrom = from, priceTo = to, colors = filterDraft.colors, brands = filterDraft.brandIds, series = filterDraft.seriesIds)
         homeOffset = 0f
         go(Screen.HOME)
         refresh()
@@ -495,6 +597,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             Screen.WEAR_COUNT -> go(Screen.DETAIL)
             Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER -> go(Screen.HOME)
             Screen.THEMES -> go(Screen.SETTINGS)
+            Screen.BRANDS -> backFromBrands()
+            Screen.BRAND_EDIT -> go(Screen.BRANDS)
             Screen.PHOTO -> go(returnFromPhoto)
             Screen.PICK_CATEGORY, Screen.COLORS -> go(Screen.EDIT)
             Screen.NEW_CATEGORY, Screen.EDIT_CATEGORY -> {

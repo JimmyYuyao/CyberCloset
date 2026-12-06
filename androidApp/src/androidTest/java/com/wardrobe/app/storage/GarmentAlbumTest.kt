@@ -87,7 +87,7 @@ class GarmentAlbumTest {
                 legacy.version = 1
             }
             fun open() = Room.databaseBuilder(context, WardrobeDatabase::class.java, filename)
-                .addMigrations(WardrobeDatabase.MIGRATION_1_2).build()
+                .addMigrations(WardrobeDatabase.MIGRATION_1_2, WardrobeDatabase.MIGRATION_2_3).build()
             val upgraded = open()
             try {
                 val store = WardrobeStore(upgraded)

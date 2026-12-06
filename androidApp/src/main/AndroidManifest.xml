@@ -9,6 +9,8 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".media.WardrobeCameraActivity" android:exported="false" />
         <activity android:name=".update.AppUpdateActivity" android:exported="false" />
+        <activity android:name=".backup.WardrobeBackupActivity" android:exported="false" />
+        <activity android:name=".guide.WardrobeGuideActivity" android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"

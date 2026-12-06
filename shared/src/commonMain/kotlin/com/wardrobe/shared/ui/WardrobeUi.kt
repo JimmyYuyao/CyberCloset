@@ -48,6 +48,8 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.PHOTO }) { photoViewer() }
             vif({ state.screen == Screen.ALBUM }) { album() }
             vif({ state.screen == Screen.WEAR_COUNT }) { wearEditor() }
+            vif({ state.screen == Screen.BRANDS }) { brands() }
+            vif({ state.screen == Screen.BRAND_EDIT }) { brandEditor() }
             vif({ state.screen in listOf(Screen.HOME, Screen.CATEGORIES, Screen.SETTINGS) }) { tabBar() }
             vif({ state.detailMenu }) { detailOptions() }
             vif({ state.confirmation != null }) { confirmation() }
@@ -504,6 +506,8 @@ internal class WardrobeUi(
             space()
             label({ item.name }, 28f, heading = true)
             label({ state.categoryPath(item.categoryId) }, muted = true)
+            label({ "品牌 · ${state.brandName(item.brandId)}" }, 14f)
+            label({ "系列 · ${state.brandName(item.seriesId)}" }, 14f)
             space(8f)
             action({ "相册 · ${item.photos.size} 张" }, fullWidth = true) { state.album() }
             space(16f)
@@ -511,6 +515,7 @@ internal class WardrobeUi(
                 field("尺码", item.size ?: "未填写")
                 label({ "穿着次数" }, 14f, bold = true, muted = true)
                 label({ "${state.selected?.wearCount ?: 0} 次" }, 23f, bold = true)
+                label({ "单次穿着成本 · ${wearCostLabel(state.selected?.price?.total, state.selected?.wearCount ?: 0)}" }, 16f)
                 space(6f)
                 row {
                     action({ "＋1" }) { state.changeWearCount(WearCountChange.Increment) }
@@ -700,6 +705,15 @@ internal class WardrobeUi(
             }
             input("衣物名称 *", { state.draft?.garment?.name.orEmpty() }, "例如 雾蓝长裙") { text -> state.updateGarment { it.copy(name = text) } }
             action({ "种类 · ${state.categoryPath(state.draft?.garment?.categoryId ?: 0)}" }, fullWidth = true) { state.go(Screen.PICK_CATEGORY) }
+            row {
+                action({ "品牌 · ${state.brandName(state.draft?.garment?.brandId)}" }) { state.showBrands(BrandMode.PICK_BRAND) }
+                vif({ state.draft?.garment?.brandId != null }) {
+                    action({ "系列 · ${state.brandName(state.draft?.garment?.seriesId)}" }) {
+                        state.showBrands(BrandMode.PICK_SERIES, state.draft?.garment?.brandId)
+                    }
+                    action({ "清除品牌" }) { state.updateGarment { it.copy(brandId = null, seriesId = null) } }
+                }
+            }
             space(12f)
             input("尺码", { state.draft?.garment?.size.orEmpty() }, "例如 M、38、165/84A") { size -> state.updateGarment { it.copy(size = size) } }
             row {
@@ -771,6 +785,10 @@ internal class WardrobeUi(
         header({ "分类" }, back = false) { action({ "＋ 新增分组" }, primary = true) { state.categoryEditor() } }
         error()
         scrolled {
+            row {
+                label({ "衣物种类" }, 20f, heading = true)
+                action({ "品牌与系列" }) { state.showBrands(BrandMode.MANAGE) }
+            }
             each({ state.categories.filter { it.parentId == null } }) { parent ->
                 panel {
                     categoryGroupHeader(parent)
@@ -808,6 +826,79 @@ internal class WardrobeUi(
             { if (parent.id in state.collapsedGroups) "▸" else "▾" },
             description = { (if (parent.id in state.collapsedGroups) "展开" else "收起") + parent.name },
         ) { state.changeGroup(parent.id) }
+    }
+
+    /** 管理和选择共享同一份按字母分组的可搜索品牌目录。 */
+    private fun ViewContainer<*, *>.brands() {
+        val mode = state.brandMode
+        val parent = state.brandParent
+        val managing = mode == BrandMode.MANAGE
+        header({
+            when {
+                parent != null -> "${state.brandName(parent)} · 系列"
+                mode == BrandMode.FILTER_SERIES -> "筛选系列"
+                mode == BrandMode.FILTER_BRANDS -> "筛选品牌"
+                mode == BrandMode.PICK_BRAND -> "选择品牌"
+                else -> "品牌与系列"
+            }
+        })
+        error()
+        scrolled {
+            input("搜索品牌或系列", { state.brandQuery }, "名称、拼音或首字母") { state.brandQuery = it }
+            if (managing) row {
+                action({ if (parent == null) "添加品牌" else "添加系列" }) { state.editBrand() }
+                if (parent != null) state.brands.firstOrNull { it.id == parent }?.let { item ->
+                    action({ "编辑品牌" }) { state.editBrand(item) }
+                    action({ "删除品牌" }) { state.confirmDeleteBrand(item) }
+                }
+            }
+            if (mode == BrandMode.PICK_SERIES) action({ "清除系列" }) {
+                state.updateGarment { it.copy(seriesId = null) }
+                state.go(Screen.EDIT)
+            }
+            vif({ state.visibleBrands().isEmpty() }) { label({ "未找到条目" }, muted = true) }
+            each({ state.visibleBrands().map(BrandEntry::letter).distinct() }) { letter ->
+                column {
+                    label({ letter }, 20f, bold = true)
+                    each({ state.visibleBrands().filter { it.letter == letter } }) { item ->
+                        View {
+                            attr { flexDirectionColumn(); marginBottom(8f) }
+                            val title = if (parent == null && item.parentId != null) "${state.brandName(item.parentId)} · ${item.name}" else item.name
+                            row {
+                                action({ title }, active = {
+                                    when (mode) {
+                                        BrandMode.FILTER_BRANDS -> item.id in state.filterDraft.brandIds
+                                        BrandMode.FILTER_SERIES -> item.id in state.filterDraft.seriesIds
+                                        else -> false
+                                    }
+                                }) { state.actOnBrand(item) }
+                                if (managing) {
+                                    label({ "${item.uses} 件衣物" }, 14f, muted = true)
+                                    action({ "编辑" }, description = { "编辑${item.name}" }) { state.editBrand(item) }
+                                    action({ "删除" }, description = { "删除${item.name}" }) { state.confirmDeleteBrand(item) }
+                                }
+                            }
+                            if (managing && item.parentId == null) {
+                                label({ "${state.brands.count { it.parentId == item.id }} 个系列" }, 14f, muted = true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (mode == BrandMode.FILTER_BRANDS || mode == BrandMode.FILTER_SERIES) footer({ "完成" }) { state.backFromBrands() }
+    }
+
+    /** 编辑条目的显示名、别名及用于多音字纠正的拼音。 */
+    private fun ViewContainer<*, *>.brandEditor() {
+        header({ if (state.brandDraft.parentId == null) "编辑品牌资料" else "编辑系列资料" })
+        error()
+        scrolled {
+            input("名称", { state.brandDraft.name }) { state.brandDraft = state.brandDraft.copy(name = it) }
+            input("别名", { state.brandDraft.alias }) { state.brandDraft = state.brandDraft.copy(alias = it) }
+            input("拼音校正", { state.brandDraft.spelling }, "按音节分开，留空自动生成") { state.brandDraft = state.brandDraft.copy(spelling = it) }
+        }
+        footer({ "保存" }) { state.saveBrand() }
     }
 
     /** 管理已有分类或新建分类。录入入口继续使用新增种类并返回原草稿。 */
@@ -860,20 +951,38 @@ internal class WardrobeUi(
         error()
         scrolled {
             panel {
-                label({ "种类" }, 18f, bold = true)
+                label({ "衣物种类" }, 18f, bold = true)
                 space(8f)
                 each({ state.categories.filter { it.parentId == null } }) { parent ->
                     column {
+                        val children = { state.categories.filter { it.parentId == parent.id } }
                         row {
-                            action({ parent.name }, active = { parent.id in state.filterDraft.categoryIds }, tag = true) { state.toggleFilterCategory(parent) }
-                            each({ state.categories.filter { it.parentId == parent.id } }) { child ->
-                                action({ child.name }, active = { child.id in state.filterDraft.categoryIds || parent.id in state.filterDraft.categoryIds }, tag = true) {
+                            action({
+                                val chosen = state.filterDraft.categoryIds
+                                val count = children().count { it.id in chosen }
+                                val text = if (parent.id in chosen || count > 0 && count == children().size) "全部"
+                                else if (count > 0) "部分已选" else "未选"
+                                "大类 · ${parent.name} · $text"
+                            }, active = { parent.id in state.filterDraft.categoryIds }) { state.toggleFilterCategory(parent) }
+                            action({ if (parent.id in state.collapsedGroups) "展开小类" else "收起小类" }) { state.changeGroup(parent.id) }
+                        }
+                        vif({ parent.id !in state.collapsedGroups }) {
+                            column {
+                                attr { paddingLeft(16f) }
+                                label({ "小类" }, 13f, muted = true)
+                                row { each(children) { child ->
+                                    action({ child.name }, active = { child.id in state.filterDraft.categoryIds || parent.id in state.filterDraft.categoryIds }, tag = true) {
                                     state.toggleFilterCategory(child)
-                                }
+                                    }
+                                } }
                             }
                         }
                     }
                 }
+            }
+            panel {
+                action({ "品牌 · 已选 ${state.filterDraft.brandIds.size} 个" }) { state.showBrands(BrandMode.FILTER_BRANDS) }
+                action({ "系列 · 已选 ${state.filterDraft.seriesIds.size} 个" }) { state.showBrands(BrandMode.FILTER_SERIES) }
             }
             space()
             label({ "购入日期范围" }, 18f, bold = true)
@@ -932,6 +1041,8 @@ internal class WardrobeUi(
             error()
             panel { action({ "界面风格 · ${state.theme.title} ›" }, fullWidth = true) { state.themePage() } }
             panel { action({ "应用更新 ›" }, fullWidth = true, action = state::appUpdate) }
+            panel { action({ "数据备份与恢复 ›" }, fullWidth = true, action = state::wardrobeBackup) }
+            panel { action({ "使用教程 ›" }, fullWidth = true, action = state::wardrobeGuide) }
             label({ "衣物和照片存储在此设备。" }, 14f, muted = true)
         }
     }

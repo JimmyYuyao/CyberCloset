@@ -4,8 +4,60 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.wardrobe.shared.catalog.*
 
-internal class WardrobeStore(private val db: WardrobeDatabase) {
+internal class WardrobeStore(internal val db: WardrobeDatabase) {
     private val dao = db.wardrobe()
+
+    /** 首次安装时写入预置目录，随后读取品牌、系列及各自的引用数量。 */
+    suspend fun brands(): List<BrandEntry> = db.withTransaction {
+        if (!dao.hasMarker("brand-seed")) {
+            for ((name, alias, children) in presetBrands) {
+                val parent = dao.addBrand(brandRow(0, null, name, alias, ""))
+                children.forEach { dao.addBrand(brandRow(0, parent, it, "", "")) }
+            }
+            dao.markSeeded(CatalogMetadata("brand-seed"))
+        }
+        dao.brands().map { BrandEntry(it.id, it.parentId, it.name, it.alias, it.pronunciation, it.initials, dao.brandUses(it.id), it.spelling) }
+    }
+
+    /** 新建或改名并返回条目编号，现有系列保留所属品牌。 */
+    suspend fun saveBrand(id: Long?, parentId: Long?, name: String, alias: String, spelling: String): Long =
+        db.withTransaction {
+            val original = id?.let { dao.brand(it) ?: throw WardrobeError("此品牌或系列已不存在。") }
+            val parent = if (original == null) parentId else original.parentId
+            if (parent != null && dao.brand(parent)?.let { it.parentId == null } != true) throw WardrobeError("请选择有效品牌。")
+            val row = brandRow(id ?: 0, parent, name, alias, spelling)
+            val duplicate = dao.sameBrand(parent, row.nameKey)
+            if (duplicate != null && duplicate.id != id) throw WardrobeError("已有同名条目。")
+            if (id == null) dao.addBrand(row) else id.also { dao.updateBrand(row) }
+        }
+
+    /** 删除无子系列且没有关联衣物的条目，其余情况返回可展示的原因。 */
+    suspend fun deleteBrand(id: Long) = db.withTransaction {
+        if (dao.brands().any { it.parentId == id }) throw WardrobeError("请先处理该品牌下的系列。")
+        if (dao.brandUses(id) > 0) throw WardrobeError("请先调整引用此条目的衣物。")
+        dao.deleteBrand(id)
+    }
+
+    private fun brandRow(id: Long, parent: Long?, name: String, alias: String, spelling: String): BrandRow {
+        val display = name.trim().ifEmpty { throw WardrobeError("请填写名称。") }
+        val (full, initials) = brandSpelling(display, spelling)
+        return BrandRow(id, parent, display, normalizedName(display), alias.trim(), full, initials, spelling.trim())
+    }
+
+    /** 首次打开 Room 3 时迁移旧版主题与列数，之后以备份可携带的表为准。 */
+    suspend fun migrateAppearance(theme: String?, grid: Int?) = db.withTransaction {
+        if (!dao.hasMarker("appearance-migrated")) {
+            theme?.let { dao.putPreference(AppearancePreference("theme", it)) }
+            grid?.let { dao.putPreference(AppearancePreference("grid-columns", it.toString())) }
+            dao.markSeeded(CatalogMetadata("appearance-migrated"))
+        }
+    }
+
+    /** 读取已保存的外观偏好，未设定时由调用方提供默认值。 */
+    suspend fun preference(key: String) = dao.preference(key)
+
+    /** 按偏好键保存主题或列数，覆盖相同键的原值。 */
+    suspend fun setPreference(key: String, value: String) = dao.putPreference(AppearancePreference(key, value))
 
     suspend fun categories(): List<Category> = db.withTransaction {
         if (!dao.seeded()) {
@@ -58,6 +110,12 @@ internal class WardrobeStore(private val db: WardrobeDatabase) {
             args.addAll(filter.categories)
             args.addAll(filter.categories)
         }
+        for ((column, ids) in listOf("g.brandId" to filter.brands, "g.seriesId" to filter.series)) {
+            if (ids.isNotEmpty()) {
+                where += "$column IN (${ids.joinToString { "?" }})"
+                args.addAll(ids)
+            }
+        }
         for ((column, value) in listOf("g.purchasedOn >=" to filter.dateFrom, "g.purchasedOn <=" to filter.dateTo,
             "g.total >=" to filter.priceFrom, "g.total <=" to filter.priceTo)) {
             if (value != null) {
@@ -83,12 +141,18 @@ internal class WardrobeStore(private val db: WardrobeDatabase) {
     suspend fun save(item: Garment): Pair<Long, List<GarmentPhoto>> = db.withTransaction {
         if (item.name.isBlank()) throw WardrobeError("请填写衣物名称。")
         if (dao.category(item.categoryId)?.parentId == null) throw WardrobeError("请选择有效的衣物种类。")
+        if (item.brandId?.let { dao.brand(it)?.let { brand -> brand.parentId == null } != true } == true) {
+            throw WardrobeError("请选择有效品牌。")
+        }
+        if (item.seriesId?.let { item.brandId == null || dao.brand(it)?.parentId != item.brandId } == true) {
+            throw WardrobeError("该系列不属于所选品牌。")
+        }
         val old = if (item.id == 0L) null else dao.garment(item.id) ?: throw WardrobeError("这件衣物已删除。")
         val now = System.currentTimeMillis()
         val row = GarmentRow(item.id, item.categoryId, item.name.trim(), normalizedName(item.name), item.purchasedOn,
             item.price.mode.name, item.price.full, item.price.deposit, item.price.balance, item.price.total, item.rating, item.notes,
             old?.garment?.createdAt ?: now, now, item.size?.trim()?.ifEmpty { null },
-            old?.garment?.wearCount ?: 0, item.manualColors)
+            old?.garment?.wearCount ?: 0, item.manualColors, item.brandId, item.seriesId)
         val id = if (old == null) dao.addGarment(row) else {
             if (dao.updateGarment(row) != 1) throw WardrobeError("这件衣物已删除。")
             row.id
@@ -138,6 +202,7 @@ internal class WardrobeStore(private val db: WardrobeDatabase) {
     private fun GarmentWithParts.toDomain(): Garment = with(garment) {
         Garment(id, name, categoryId, purchasedOn, Price(PriceMode.valueOf(priceMode), full, deposit, balance), rating, notes,
             photos.sortedBy { it.position }.map { GarmentPhoto(it.photoKey) },
-            colors.sortedBy { it.position }.map { GarmentColor(ClothingColor.valueOf(it.color), it.manual) }, size, wearCount, manualColors)
+            colors.sortedBy { it.position }.map { GarmentColor(ClothingColor.valueOf(it.color), it.manual) },
+            size, wearCount, manualColors, brandId, seriesId)
     }
 }

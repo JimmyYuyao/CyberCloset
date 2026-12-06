@@ -28,10 +28,23 @@ import androidx.sqlite.db.SupportSQLiteQuery
 )
 internal data class CategoryRow(@PrimaryKey(autoGenerate = true) val id: Long = 0, val parentId: Long?, val name: String, val nameKey: String)
 
+@Entity(tableName = "brand_entry",
+    foreignKeys = [ForeignKey(entity = BrandRow::class, parentColumns = ["id"], childColumns = ["parentId"], onDelete = ForeignKey.RESTRICT)],
+    indices = [Index(value = ["parentId", "nameKey"], unique = true)])
+internal data class BrandRow(@PrimaryKey(autoGenerate = true) val id: Long = 0, val parentId: Long?,
+    val name: String, val nameKey: String, val alias: String, val pronunciation: String, val initials: String, val spelling: String)
+
+@Entity(tableName = "appearance_preference")
+internal data class AppearancePreference(@PrimaryKey val key: String, val value: String)
+
 @Entity(
     tableName = "garment",
-    foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)],
-    indices = [Index("categoryId"), Index("purchasedOn"), Index("total"), Index("updatedAt")],
+    foreignKeys = [
+        ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(entity = BrandRow::class, parentColumns = ["id"], childColumns = ["brandId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(entity = BrandRow::class, parentColumns = ["id"], childColumns = ["seriesId"], onDelete = ForeignKey.RESTRICT),
+    ],
+    indices = [Index("categoryId"), Index("purchasedOn"), Index("total"), Index("updatedAt"), Index("brandId"), Index("seriesId")],
 )
 internal data class GarmentRow(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -51,6 +64,8 @@ internal data class GarmentRow(
     val size: String?,
     @ColumnInfo(defaultValue = "0") val wearCount: Long,
     @ColumnInfo(defaultValue = "0") val manualColors: Boolean,
+    val brandId: Long? = null,
+    val seriesId: Long? = null,
 )
 
 @Entity(
@@ -80,6 +95,36 @@ internal data class GarmentWithParts(
 /** 按 SQLite 约束读取和修改衣柜数据；组合写入由仓储包在事务中。 */
 @Dao
 internal interface WardrobeDao {
+    /** 返回品牌和系列原始记录，调用方负责按选定排序键排序。 */
+    @Query("SELECT * FROM brand_entry ORDER BY id") suspend fun brands(): List<BrandRow>
+
+    /** 读取稳定品牌或系列 ID。 */
+    @Query("SELECT * FROM brand_entry WHERE id = :id") suspend fun brand(id: Long): BrandRow?
+
+    /** 在同级检查规范化名称是否已存在。 */
+    @Query("SELECT * FROM brand_entry WHERE parentId IS :parent AND nameKey = :key LIMIT 1")
+    suspend fun sameBrand(parent: Long?, key: String): BrandRow?
+
+    /** 插入品牌或系列，返回生成的 ID。 */
+    @Insert suspend fun addBrand(row: BrandRow): Long
+
+    /** 更新同一 ID 的品牌或系列。 */
+    @Update suspend fun updateBrand(row: BrandRow)
+
+    /** 统计品牌或系列直接引用的衣物。 */
+    @Query("SELECT count(*) FROM garment WHERE brandId = :id OR seriesId = :id") suspend fun brandUses(id: Long): Int
+
+    /** 删除通过外键校验的品牌或系列。 */
+    @Query("DELETE FROM brand_entry WHERE id = :id") suspend fun deleteBrand(id: Long)
+
+    /** 读取已存在的初始化标记。 */
+    @Query("SELECT EXISTS(SELECT 1 FROM catalog_metadata WHERE `key` = :key)") suspend fun hasMarker(key: String): Boolean
+
+    /** 读取当前外观偏好。 */
+    @Query("SELECT value FROM appearance_preference WHERE `key` = :key") suspend fun preference(key: String): String?
+
+    /** 在事务中记录单个外观偏好。 */
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE) suspend fun putPreference(record: AppearancePreference)
     /** 判断分类预置是否已执行，空库也须保留已初始化状态。 */
     @Query("SELECT EXISTS(SELECT 1 FROM catalog_metadata WHERE `key` = 'category-seed')") suspend fun seeded(): Boolean
 
@@ -162,7 +207,8 @@ internal interface WardrobeDao {
     @Query("SELECT photoKey FROM photo") suspend fun photoKeys(): List<String>
 }
 
-@Database(entities = [CategoryRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class, CatalogMetadata::class], version = 2)
+@Database(entities = [CategoryRow::class, BrandRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class,
+    CatalogMetadata::class, AppearancePreference::class], version = 3)
 internal abstract class WardrobeDatabase : RoomDatabase() {
     abstract fun wardrobe(): WardrobeDao
 
@@ -179,9 +225,22 @@ internal abstract class WardrobeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            /** 添加品牌层级及偏好表，旧衣物通过可空外键保留原有字段。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE brand_entry (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, parentId INTEGER, name TEXT NOT NULL, nameKey TEXT NOT NULL, alias TEXT NOT NULL, pronunciation TEXT NOT NULL, initials TEXT NOT NULL, spelling TEXT NOT NULL, FOREIGN KEY(parentId) REFERENCES brand_entry(id) ON UPDATE NO ACTION ON DELETE RESTRICT)")
+                db.execSQL("CREATE UNIQUE INDEX index_brand_entry_parentId_nameKey ON brand_entry (parentId, nameKey)")
+                db.execSQL("CREATE TABLE appearance_preference (`key` TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
+                db.execSQL("ALTER TABLE garment ADD COLUMN brandId INTEGER REFERENCES brand_entry(id) ON DELETE RESTRICT")
+                db.execSQL("ALTER TABLE garment ADD COLUMN seriesId INTEGER REFERENCES brand_entry(id) ON DELETE RESTRICT")
+                db.execSQL("CREATE INDEX index_garment_brandId ON garment (brandId)")
+                db.execSQL("CREATE INDEX index_garment_seriesId ON garment (seriesId)")
+            }
+        }
+
         fun open(context: Context): WardrobeDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, WardrobeDatabase::class.java, "wardrobe.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build().also { instance = it }
         }
     }

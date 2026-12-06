@@ -24,6 +24,8 @@ import com.wardrobe.app.media.WardrobeFontAdapter
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
 import com.wardrobe.app.update.AppUpdateActivity
+import com.wardrobe.app.backup.WardrobeBackupActivity
+import com.wardrobe.app.guide.WardrobeGuideActivity
 import com.wardrobe.shared.WARDROBE_ROUTE
 import com.wardrobe.shared.catalog.CatalogFilter
 import com.wardrobe.shared.catalog.Garment
@@ -66,6 +68,9 @@ class MainActivity : ComponentActivity() {
     }
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionResult?.complete(granted)
+    }
+    private val backupResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) recreate()
     }
 
     /** 建立页面与资源适配器，将系统字号比例传到 Kuikly 布局。 */
@@ -174,6 +179,16 @@ class MainActivity : ComponentActivity() {
         override suspend fun deleteCategory(id: Long, replacementId: Long?) = store.deleteCategory(id, replacementId)
         override suspend fun categoryCount(id: Long) = store.categoryCount(id)
 
+        /** 读取完整品牌树及引用件数。 */
+        override suspend fun brands() = store.brands()
+
+        /** 交给存储层校验并保存品牌或所属系列。 */
+        override suspend fun saveBrand(id: Long?, parentId: Long?, name: String, alias: String, spelling: String) =
+            store.saveBrand(id, parentId, name, alias, spelling)
+
+        /** 仅删除存储层确认无引用的品牌或系列。 */
+        override suspend fun deleteBrand(id: Long) = store.deleteBrand(id)
+
         override suspend fun choosePhotos(source: PhotoSource, remaining: Int): List<GarmentPhoto> {
             val selected = awaitPhotos(source, remaining)
             return withContext(Dispatchers.IO) {
@@ -213,21 +228,24 @@ class MainActivity : ComponentActivity() {
             try { result.await() } finally { dialog.dismiss() }
         }
 
-        override suspend fun loadTheme(): String = withContext(Dispatchers.IO) { preferences.getString("theme", "simple") ?: "simple" }
+        private suspend fun migrateAppearance() = store.migrateAppearance(
+            preferences.getString("theme", null), preferences.getInt("grid-columns", 3).takeIf { preferences.contains("grid-columns") },
+        )
 
-        override suspend fun storeTheme(id: String) = withContext(Dispatchers.IO) {
-            if (!preferences.edit().putString("theme", id).commit()) throw WardrobeError("风格保存失败，请重试。")
+        /** 迁移旧版外观偏好并从 Room 读取主题，供启动和恢复后加载。 */
+        override suspend fun loadTheme(): String {
+            migrateAppearance()
+            return store.preference("theme") ?: "simple"
         }
+
+        /** 保存主题 ID，后续备份从同一张偏好表读取。 */
+        override suspend fun storeTheme(id: String) = store.setPreference("theme", id)
 
         /** 从外观偏好读取列数，旧安装默认为三列。 */
-        override suspend fun loadGridColumns(): Int = withContext(Dispatchers.IO) {
-            preferences.getInt("grid-columns", 3)
-        }
+        override suspend fun loadGridColumns(): Int = store.preference("grid-columns")?.toIntOrNull() ?: 3
 
         /** 在 IO 线程保存列数，失败时由共享页面提示重试。 */
-        override suspend fun storeGridColumns(columns: Int) = withContext(Dispatchers.IO) {
-            if (!preferences.edit().putInt("grid-columns", columns).commit()) throw WardrobeError("布局保存失败，请重试。")
-        }
+        override suspend fun storeGridColumns(columns: Int) = store.setPreference("grid-columns", columns.toString())
 
         override fun dispatchToPage(task: () -> Unit) = KuiklyRenderCoreContextScheduler.scheduleTask(0, task)
         override fun close() = runOnUiThread { finish() }
@@ -235,6 +253,16 @@ class MainActivity : ComponentActivity() {
         /** 在主线程打开应用私有的更新页，衣柜页面保留在返回栈中。 */
         override fun openAppUpdate() = runOnUiThread {
             startActivity(Intent(this@MainActivity, AppUpdateActivity::class.java))
+        }
+
+        /** 打开备份页，恢复成功返回时重新构建 Kuikly 状态。 */
+        override fun openWardrobeBackup() = runOnUiThread {
+            backupResult.launch(Intent(this@MainActivity, WardrobeBackupActivity::class.java))
+        }
+
+        /** 打开系统宿主的离线图文教程。 */
+        override fun openWardrobeGuide() = runOnUiThread {
+            startActivity(Intent(this@MainActivity, WardrobeGuideActivity::class.java))
         }
 
         suspend fun cleanOrphans() = mediaLock.withLock {
@@ -245,5 +273,7 @@ class MainActivity : ComponentActivity() {
         private suspend fun eraseFiles(photos: List<GarmentPhoto>) = withContext(Dispatchers.IO) { photos.forEach(files::delete) }
     }
 
-    private companion object { val mediaLock = Mutex() }
 }
+
+/** 串行处理保存照片及备份交换，保护相册文件与数据库引用的一致性。 */
+internal val mediaLock = Mutex()
