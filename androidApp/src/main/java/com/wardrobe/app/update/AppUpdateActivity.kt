@@ -38,7 +38,7 @@ internal class AppUpdateActivity : ComponentActivity() {
     }
     private val installer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         clearCandidate()
-        status.text = if (result.resultCode == Activity.RESULT_OK) "更新已完成。"
+        status.text = if (result.resultCode == Activity.RESULT_OK) "安装已完成。打开新版即可读取衣柜。"
         else "更新未完成。你可以重新选择安装包。"
     }
 

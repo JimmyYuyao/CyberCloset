@@ -33,6 +33,7 @@ internal class WardrobeUi(
                 autoDarkEnable(false)
                 backgroundColor(Color(state.theme.background))
             }
+            vif({ state.screen == Screen.STARTUP }) { startup() }
             vif({ state.screen == Screen.HOME }) { home() }
             vif({ state.screen == Screen.DETAIL }) { detail() }
             vif({ state.screen == Screen.EDIT }) { editor() }
@@ -65,6 +66,19 @@ internal class WardrobeUi(
     private fun ViewContainer<*, *>.row(content: ViewContainer<*, *>.() -> Unit) = View {
         attr { flexDirectionRow(); alignItemsCenter(); flexWrapWrap() }
         content()
+    }
+
+    /** 启动时单独显示读取状态，避免把读取故障显示成空衣柜。 */
+    private fun ViewContainer<*, *>.startup() {
+        header({ "我的衣柜" }, back = false) {}
+        scrolled {
+            space()
+            vif({ state.queryFailed }) {
+                label({ "衣柜加载失败。请重试。" }, 18f, bold = true)
+                action({ "重新读取衣柜" }) { state.start() }
+            }
+            vif({ !state.queryFailed }) { label({ "正在读取衣柜…" }, 16f) }
+        }
     }
 
     /** 按系统字号绘制文字。标题和数字使用主题字族，截短时读屏仍可取得原文。 */
@@ -336,10 +350,16 @@ internal class WardrobeUi(
                 }
             }
             error()
+            vif({ state.updateReady }) {
+                panel {
+                    label({ "更新已完成，衣柜已就绪。" }, 16f, bold = true)
+                    action({ "知道了" }) { state.updateReady = false }
+                }
+            }
             vif({ state.queryFailed }) {
                 space()
                 label({ "衣柜加载失败" }, 18f, bold = true)
-                action({ "重试" }) { state.start() }
+                action({ "重试" }) { state.refresh() }
             }
             vif({ state.loading && state.garments.isEmpty() }) {
                 space()

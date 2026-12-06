@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.CoroutineContext
 
-internal enum class Screen { HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_EDIT }
+internal enum class Screen { STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY, FILTER, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_EDIT }
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER_BRANDS, FILTER_SERIES }
 internal data class BrandDraft(val id: Long?, val parentId: Long?, val name: String, val alias: String, val spelling: String = "")
@@ -56,7 +56,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private var returnFromEdit = Screen.HOME
     private var returnFromPhoto = Screen.DETAIL
 
-    var screen by pager.observable(Screen.HOME)
+    var screen by pager.observable(Screen.STARTUP)
         private set
     var theme by pager.observable(WardrobeTheme.SIMPLE)
         private set
@@ -96,6 +96,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         private set
     var queryFailed by pager.observable(false)
         private set
+    var updateReady by pager.observable(false)
     var draft by pager.observable<GarmentDraft?>(null)
         private set
     var selected by pager.observable<Garment?>(null)
@@ -117,20 +118,24 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         private set
     var homeOffset = 0f
 
-    /** 载入分类与外观偏好，首次查询保留现有筛选。 */
-    fun start() = execute {
+    /** 读完整个启动状态后开放衣柜入口，失败时留在可重试的启动页。 */
+    fun start() = execute(blocking = true) {
+        queryFailed = false
         try {
             categories = backend.categories()
             brands = backend.brands()
             val persisted = backend.loadTheme()
             theme = WardrobeTheme.entries.firstOrNull { it.id == persisted } ?: WardrobeTheme.SIMPLE
             preferredColumns = WardrobeGrid.preference(backend.loadGridColumns())
-            refresh()
+            readPage(filter, more = false)
+            updateReady = backend.completeStartup()
+            go(Screen.HOME)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            loading = false
             queryFailed = true
+        } finally {
+            loading = false
         }
     }
 
@@ -332,9 +337,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             queryFailed = false
             try {
                 if (debounce) delay(180)
-                val page = backend.search(current, if (more) garments.size else 0, 40)
-                garments = if (more) (garments + page.items).distinctBy { it.id } else page.items
-                resultCount = page.total
+                readPage(current, more)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -343,6 +346,12 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
                 if (current == filter) loading = false
             }
         }
+    }
+
+    private suspend fun readPage(current: CatalogFilter, more: Boolean) {
+        val page = backend.search(current, if (more) garments.size else 0, 40)
+        garments = if (more) (garments + page.items).distinctBy { it.id } else page.items
+        resultCount = page.total
     }
 
     fun detail(id: Long) = execute(blocking = true) {
@@ -592,7 +601,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         if (mediaMenu) { closePhotoMenu(); return }
         if (detailMenu) { detailMenu = false; return }
         when (screen) {
-            Screen.HOME -> backend.close()
+            Screen.STARTUP, Screen.HOME -> backend.close()
             Screen.DETAIL -> go(openedFrom)
             Screen.WEAR_COUNT -> go(Screen.DETAIL)
             Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER -> go(Screen.HOME)

@@ -24,6 +24,7 @@ import com.wardrobe.app.media.WardrobeFontAdapter
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
 import com.wardrobe.app.update.AppUpdateActivity
+import com.wardrobe.app.update.ApkUpdates
 import com.wardrobe.app.backup.WardrobeBackupActivity
 import com.wardrobe.app.guide.WardrobeGuideActivity
 import com.wardrobe.shared.WARDROBE_ROUTE
@@ -97,13 +98,6 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = wardrobeView.sendEvent("wardrobe-back", emptyMap())
         })
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                backend.cleanOrphans()
-            } catch (error: android.database.sqlite.SQLiteException) {
-                android.util.Log.w("Wardrobe", "跳过本次照片清理，数据库暂不可用。", error)
-            }
-        }
     }
 
     override fun onResume() {
@@ -255,6 +249,23 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(this@MainActivity, AppUpdateActivity::class.java))
         }
 
+        /** 在 IO 线程收尾已可读的衣柜，缓存维护失败时仍允许正常使用。 */
+        override suspend fun completeStartup(): Boolean = withContext(Dispatchers.IO) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    cleanOrphans()
+                } catch (error: android.database.sqlite.SQLiteException) {
+                    android.util.Log.w("Wardrobe", "跳过本次照片清理，数据库暂不可用。", error)
+                }
+            }
+            try {
+                ApkUpdates(applicationContext).completeStartup()
+            } catch (error: RuntimeException) {
+                android.util.Log.w("Wardrobe", "跳过本次更新缓存清理。", error)
+                false
+            }
+        }
+
         /** 打开备份页，恢复成功返回时重新构建 Kuikly 状态。 */
         override fun openWardrobeBackup() = runOnUiThread {
             backupResult.launch(Intent(this@MainActivity, WardrobeBackupActivity::class.java))
@@ -265,7 +276,7 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(this@MainActivity, WardrobeGuideActivity::class.java))
         }
 
-        suspend fun cleanOrphans() = mediaLock.withLock {
+        private suspend fun cleanOrphans() = mediaLock.withLock {
             val keys = store.photoKeys()
             withContext(Dispatchers.IO) { files.collectUnreferenced(keys) }
         }

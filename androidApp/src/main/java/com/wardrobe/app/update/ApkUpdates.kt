@@ -35,6 +35,24 @@ internal class ApkUpdates(private val context: Context) {
     /** 返回当前安装版本的显示名和内部版本号。 */
     fun installedVersion(): String = installed().displayVersion()
 
+    /** 衣柜读取成功后清理完成的私有安装包，并返回是否首次确认本版覆盖更新。须在 IO 线程运行。 */
+    @Suppress("DEPRECATION")
+    fun completeStartup(): Boolean {
+        val current = installed()
+        val version = PackageInfoCompat.getLongVersionCode(current)
+        directory.listFiles().orEmpty().filter { it.isFile && stagedName.matches(it.name) }.forEach { file ->
+            val archive = manager.getPackageArchiveInfo(file.absolutePath, 0)
+            if (archive?.packageName == current.packageName && PackageInfoCompat.getLongVersionCode(archive) <= version) {
+                file.delete()
+            }
+        }
+        val preferences = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+        val previous = preferences.getLong("ready-version", 0)
+        if (previous == version) return false
+        preferences.edit().putLong("ready-version", version).apply()
+        return if (previous > 0) version > previous else current.firstInstallTime != current.lastUpdateTime
+    }
+
     /** 从用户授权的 URI 读取一次并校验同一份文件，失败时清理副本。须在 IO 线程运行。 */
     @Suppress("DEPRECATION")
     fun stage(uri: Uri): StagedApk {

@@ -162,6 +162,9 @@ interface WardrobeBackend {
     /** 打开本机的应用版本和 APK 更新页面，由宿主调度到平台界面线程。 */
     fun openAppUpdate()
 
+    /** 首次读完衣柜与偏好后调用。宿主完成更新收尾，返回是否应提示本次覆盖更新已就绪。 */
+    suspend fun completeStartup(): Boolean
+
     /** 读取品牌和系列及现有衣物的引用件数。 */
     suspend fun brands(): List<BrandEntry>
 
