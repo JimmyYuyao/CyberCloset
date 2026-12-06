@@ -40,20 +40,32 @@ class BrandAndBackupTest {
             val store = WardrobeStore(database)
             val category = store.categories().first { it.parentId != null }.id
             val catalog = store.brands()
+            assertTrue(catalog.all { it.parentId == null })
             val uniqlo = matchingBrands(catalog, "yk").single { it.name == "优衣库" }
             assertEquals(uniqlo, matchingBrands(catalog, "youyiku").single())
-            val series = catalog.single { it.name == "AIRism" }
+            val series = store.saveBrand(null, uniqlo.id, "通勤", "", "")
             val second = store.saveBrand(null, null, "小鹿", "", "xiao lu")
-            val duplicateName = store.saveBrand(null, second, "AIRism", "", "")
-            val item = Garment(name = "衬衣", categoryId = category, brandId = uniqlo.id, seriesId = series.id)
+            val duplicateName = store.saveBrand(null, second, "通勤", "", "")
+            val otherSeries = store.saveBrand(null, second, "休闲", "", "")
+            val item = Garment(name = "衬衣", categoryId = category, brandId = uniqlo.id, seriesId = series)
             val id = store.save(item).first
-            store.save(item.copy(name = "另一件", brandId = second, seriesId = duplicateName))
-            val filter = CatalogFilter(categories = setOf(category), brands = setOf(uniqlo.id), series = setOf(series.id))
-            assertEquals(listOf(id), store.search(filter, 0, 20).items.map { it.id })
-            store.saveBrand(series.id, uniqlo.id, "轻透系列", "", "")
-            assertEquals(series.id, store.read(id)?.seriesId)
-            assertTrue(runCatching { store.deleteBrand(series.id) }.exceptionOrNull() is WardrobeError)
-            assertTrue(runCatching { store.save(item.copy(brandId = second, seriesId = series.id)) }.exceptionOrNull() is WardrobeError)
+            val noSeries = store.save(item.copy(name = "未填系列", seriesId = null)).first
+            val selected = store.save(item.copy(name = "另一件", brandId = second, seriesId = duplicateName)).first
+            store.save(item.copy(name = "不同系列", brandId = second, seriesId = otherSeries))
+            val differentCategory = store.categories().first { it.parentId != null && it.id != category }.id
+            store.save(item.copy(name = "不同种类", categoryId = differentCategory))
+            val filter = CatalogFilter(categories = setOf(category), brands = setOf(uniqlo.id), series = setOf(duplicateName))
+            assertEquals(setOf(id, noSeries, selected), store.search(filter, 0, 20).items.map { it.id }.toSet())
+            assertEquals(listOf(selected), store.search(filter.copy(brands = emptySet()), 0, 20).items.map { it.id })
+            assertTrue(runCatching { store.saveBrand(null, uniqlo.id, "通勤", "", "") }.exceptionOrNull() is WardrobeError)
+            store.saveBrand(series, uniqlo.id, "轻透系列", "", "")
+            assertEquals(series, store.read(id)?.seriesId)
+            assertTrue(runCatching { store.deleteBrand(series) }.exceptionOrNull() is WardrobeError)
+            assertTrue(runCatching { store.save(item.copy(brandId = second)) }.exceptionOrNull() is WardrobeError)
+            val unused = store.saveBrand(null, second, "临时系列", "", "")
+            store.deleteBrand(unused)
+            assertFalse(store.brands().any { it.id == unused })
+            assertTrue(store.brands().any { it.id == duplicateName && it.parentId == second })
         }
     }
 
@@ -74,7 +86,8 @@ class BrandAndBackupTest {
                     val store = WardrobeStore(source)
                     val restored = WardrobeStore(target)
                     val category = store.categories().first { it.parentId != null }.id
-                    val series = store.brands().first { it.parentId != null }
+                    val brand = store.brands().first()
+                    val series = store.saveBrand(null, brand.id, "通勤", "", "")
                     val files = PhotoFiles(sourceContext)
                     val original = File(workspace, "original.jpg")
                     fun createPhoto(index: Int): com.wardrobe.shared.catalog.GarmentPhoto {
@@ -85,8 +98,8 @@ class BrandAndBackupTest {
                         return files.import(Uri.fromFile(original))
                     }
                     val photos = (1..5).map(::createPhoto)
-                    val id = store.save(Garment(name = "换机样衣", categoryId = category, brandId = series.parentId,
-                        seriesId = series.id, notes = "测试备注", price = Price(PriceMode.FULL, full = 10000),
+                    val id = store.save(Garment(name = "换机样衣", categoryId = category, brandId = brand.id,
+                        seriesId = series, notes = "测试备注", price = Price(PriceMode.FULL, full = 10000),
                         size = "M", photos = photos)).first
                     store.updateWearCount(id, WearCountChange.Set(3))
                     store.setPreference("theme", "cute")

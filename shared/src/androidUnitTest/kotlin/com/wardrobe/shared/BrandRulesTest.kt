@@ -2,6 +2,7 @@ package com.wardrobe.shared
 
 import com.wardrobe.shared.catalog.BrandEntry
 import com.wardrobe.shared.catalog.costPerWear
+import com.wardrobe.shared.catalog.matchingBrandGroups
 import com.wardrobe.shared.catalog.matchingBrands
 import com.wardrobe.shared.catalog.wearCostLabel
 import kotlin.test.Test
@@ -20,6 +21,22 @@ class BrandRulesTest {
         for (query in listOf("优衣库", "UNIQLO", "youyiku", "YYK")) {
             assertEquals(listOf(1L), matchingBrands(brands, query).map { it.id })
         }
+    }
+
+    @Test
+    fun keepsMatchingSeriesUnderTheirOwnBrand() {
+        val entries = listOf(
+            BrandEntry(1, null, "优衣库", "UNIQLO", "youyiku", "yyk"),
+            BrandEntry(2, null, "耐克", "Nike", "naike", "nk"),
+            BrandEntry(3, 1, "通勤", "", "tongqin", "tq"),
+            BrandEntry(4, 2, "通勤", "", "tongqin", "tq"),
+            BrandEntry(5, 1, "家居", "", "jiaju", "jj"),
+        )
+        val sameName = matchingBrandGroups(entries, "tq")
+        assertEquals(listOf(2L, 1L), sameName.map { it.brand.id })
+        assertEquals(listOf(listOf(4L), listOf(3L)), sameName.map { group -> group.series.map { it.id } })
+        val brand = matchingBrandGroups(entries, "yyk").single()
+        assertEquals(listOf(5L, 3L), brand.series.map { it.id })
     }
 
     @Test

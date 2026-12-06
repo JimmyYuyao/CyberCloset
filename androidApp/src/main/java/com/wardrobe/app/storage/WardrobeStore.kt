@@ -10,9 +10,8 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
     /** 首次安装时写入预置目录，随后读取品牌、系列及各自的引用数量。 */
     suspend fun brands(): List<BrandEntry> = db.withTransaction {
         if (!dao.hasMarker("brand-seed")) {
-            for ((name, alias, children) in presetBrands) {
-                val parent = dao.addBrand(brandRow(0, null, name, alias, ""))
-                children.forEach { dao.addBrand(brandRow(0, parent, it, "", "")) }
+            for ((name, alias) in presetBrands) {
+                dao.addBrand(brandRow(0, null, name, alias, ""))
             }
             dao.markSeeded(CatalogMetadata("brand-seed"))
         }
@@ -110,12 +109,14 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
             args.addAll(filter.categories)
             args.addAll(filter.categories)
         }
+        val brandScopes = arrayListOf<String>()
         for ((column, ids) in listOf("g.brandId" to filter.brands, "g.seriesId" to filter.series)) {
             if (ids.isNotEmpty()) {
-                where += "$column IN (${ids.joinToString { "?" }})"
+                brandScopes += "$column IN (${ids.joinToString { "?" }})"
                 args.addAll(ids)
             }
         }
+        if (brandScopes.isNotEmpty()) where += brandScopes.joinToString(" OR ", "(", ")")
         for ((column, value) in listOf("g.purchasedOn >=" to filter.dateFrom, "g.purchasedOn <=" to filter.dateTo,
             "g.total >=" to filter.priceFrom, "g.total <=" to filter.priceTo)) {
             if (value != null) {

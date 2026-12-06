@@ -725,13 +725,16 @@ internal class WardrobeUi(
             }
             input("衣物名称 *", { state.draft?.garment?.name.orEmpty() }, "例如 雾蓝长裙") { text -> state.updateGarment { it.copy(name = text) } }
             action({ "种类 · ${state.categoryPath(state.draft?.garment?.categoryId ?: 0)}" }, fullWidth = true) { state.go(Screen.PICK_CATEGORY) }
-            row {
+            panel {
                 action({ "品牌 · ${state.brandName(state.draft?.garment?.brandId)}" }) { state.showBrands(BrandMode.PICK_BRAND) }
                 vif({ state.draft?.garment?.brandId != null }) {
-                    action({ "系列 · ${state.brandName(state.draft?.garment?.seriesId)}" }) {
-                        state.showBrands(BrandMode.PICK_SERIES, state.draft?.garment?.brandId)
+                    row {
+                        attr { paddingLeft(12f) }
+                        action({ "系列 · ${state.brandName(state.draft?.garment?.seriesId)}" }, tag = true) {
+                            state.showBrands(BrandMode.PICK_SERIES, state.draft?.garment?.brandId)
+                        }
+                        action({ "清除品牌" }) { state.updateGarment { it.copy(brandId = null, seriesId = null) } }
                     }
-                    action({ "清除品牌" }) { state.updateGarment { it.copy(brandId = null, seriesId = null) } }
                 }
             }
             space(12f)
@@ -848,65 +851,86 @@ internal class WardrobeUi(
         ) { state.changeGroup(parent.id) }
     }
 
-    /** 管理和选择共享同一份按字母分组的可搜索品牌目录。 */
+    /** 管理和筛选保留品牌两级结构，录入只列出当前需要选择的层级。 */
     private fun ViewContainer<*, *>.brands() {
         val mode = state.brandMode
         val parent = state.brandParent
         val managing = mode == BrandMode.MANAGE
+        val grouped = managing || mode == BrandMode.FILTER
         header({
             when {
                 parent != null -> "${state.brandName(parent)} · 系列"
-                mode == BrandMode.FILTER_SERIES -> "筛选系列"
-                mode == BrandMode.FILTER_BRANDS -> "筛选品牌"
+                mode == BrandMode.FILTER -> "按品牌和系列筛选"
                 mode == BrandMode.PICK_BRAND -> "选择品牌"
                 else -> "品牌与系列"
             }
         })
         error()
         scrolled {
-            input("搜索品牌或系列", { state.brandQuery }, "名称、拼音或首字母") { state.brandQuery = it }
-            if (managing) row {
-                action({ if (parent == null) "添加品牌" else "添加系列" }) { state.editBrand() }
-                if (parent != null) state.brands.firstOrNull { it.id == parent }?.let { item ->
-                    action({ "编辑品牌" }) { state.editBrand(item) }
-                    action({ "删除品牌" }) { state.confirmDeleteBrand(item) }
-                }
-            }
+            val searchLabel = if (grouped) "搜索品牌或系列" else if (parent == null) "搜索品牌" else "搜索当前品牌的系列"
+            input(searchLabel, { state.brandQuery }, "名称、拼音或首字母", change = state::searchBrands)
+            if (managing) action({ "添加品牌" }) { state.editBrand() }
             if (mode == BrandMode.PICK_SERIES) action({ "清除系列" }) {
                 state.updateGarment { it.copy(seriesId = null) }
                 state.go(Screen.EDIT)
             }
-            vif({ state.visibleBrands().isEmpty() }) { label({ "未找到条目" }, muted = true) }
-            each({ state.visibleBrands().map(BrandEntry::letter).distinct() }) { letter ->
-                column {
-                    label({ letter }, 20f, bold = true)
-                    each({ state.visibleBrands().filter { it.letter == letter } }) { item ->
-                        View {
-                            attr { flexDirectionColumn(); marginBottom(8f) }
-                            val title = if (parent == null && item.parentId != null) "${state.brandName(item.parentId)} · ${item.name}" else item.name
-                            row {
-                                action({ title }, active = {
-                                    when (mode) {
-                                        BrandMode.FILTER_BRANDS -> item.id in state.filterDraft.brandIds
-                                        BrandMode.FILTER_SERIES -> item.id in state.filterDraft.seriesIds
-                                        else -> false
-                                    }
-                                }) { state.actOnBrand(item) }
-                                if (managing) {
-                                    label({ "${item.uses} 件衣物" }, 14f, muted = true)
-                                    action({ "编辑" }, description = { "编辑${item.name}" }) { state.editBrand(item) }
-                                    action({ "删除" }, description = { "删除${item.name}" }) { state.confirmDeleteBrand(item) }
-                                }
-                            }
-                            if (managing && item.parentId == null) {
-                                label({ "${state.brands.count { it.parentId == item.id }} 个系列" }, 14f, muted = true)
-                            }
+            if (grouped) {
+                vif({ state.visibleBrandGroups().isEmpty() }) { label({ "未找到条目" }, muted = true) }
+                each({ state.visibleBrandGroups().map { it.brand.letter }.distinct() }) { letter ->
+                    column {
+                        label({ letter }, 20f, bold = true)
+                        each({ state.visibleBrandGroups().filter { it.brand.letter == letter } }) { group ->
+                            brandGroup(group, managing)
+                        }
+                    }
+                }
+            } else {
+                vif({ state.visibleBrands().isEmpty() }) { label({ "未找到条目" }, muted = true) }
+                each({ state.visibleBrands() }) { item ->
+                    action({ item.name }, fullWidth = true) { state.actOnBrand(item) }
+                }
+            }
+        }
+        if (mode == BrandMode.FILTER) footer({ "完成" }) { state.backFromBrands() }
+    }
+
+    /** 每个品牌持有自己的子标签，展开动作独立于管理和勾选。 */
+    private fun ViewContainer<*, *>.brandGroup(group: BrandGroup, managing: Boolean) = panel {
+        val brand = group.brand
+        val expanded = { brand.id in state.expandedBrands }
+        row {
+            attr { justifyContentSpaceBetween() }
+            if (managing) {
+                row {
+                    label({ brand.name }, 18f, bold = true)
+                    label({ " · ${brand.uses} 件衣物" }, 14f, muted = true)
+                }
+            } else {
+                action({ "${brand.name} · ${state.brandSelectionLabel(brand.id)}" },
+                    active = { brand.id in state.filterDraft.brandIds }) { state.actOnBrand(brand) }
+            }
+            action({ if (expanded()) "收起系列" else "展开系列" },
+                description = { "${if (expanded()) "收起" else "展开"}${brand.name}系列" }) { state.toggleBrandGroup(brand.id) }
+        }
+        if (managing) row {
+            action({ "添加系列" }, description = { "为${brand.name}添加系列" }) { state.editBrand(parent = brand.id) }
+            action({ "编辑品牌" }, description = { "编辑品牌${brand.name}" }) { state.editBrand(brand) }
+            action({ "删除品牌" }, description = { "删除品牌${brand.name}" }) { state.confirmDeleteBrand(brand) }
+        }
+        vif(expanded) {
+            column {
+                attr { paddingLeft(16f) }
+                label({ if (group.series.isEmpty()) "暂无系列" else "自定义系列" }, 14f, muted = true)
+                row {
+                    each({ group.series }) { item ->
+                        action({ item.name }, tag = true, description = { "${brand.name} · ${item.name}" },
+                            active = { !managing && (brand.id in state.filterDraft.brandIds || item.id in state.filterDraft.seriesIds) }) {
+                            state.actOnBrand(item)
                         }
                     }
                 }
             }
         }
-        if (mode == BrandMode.FILTER_BRANDS || mode == BrandMode.FILTER_SERIES) footer({ "完成" }) { state.backFromBrands() }
     }
 
     /** 编辑条目的显示名、别名及用于多音字纠正的拼音。 */
@@ -914,9 +938,15 @@ internal class WardrobeUi(
         header({ if (state.brandDraft.parentId == null) "编辑品牌资料" else "编辑系列资料" })
         error()
         scrolled {
+            state.brandDraft.parentId?.let { label({ "所属品牌 · ${state.brandName(it)}" }, muted = true) }
             input("名称", { state.brandDraft.name }) { state.brandDraft = state.brandDraft.copy(name = it) }
             input("别名", { state.brandDraft.alias }) { state.brandDraft = state.brandDraft.copy(alias = it) }
             input("拼音校正", { state.brandDraft.spelling }, "按音节分开，留空自动生成") { state.brandDraft = state.brandDraft.copy(spelling = it) }
+            vif({ state.brandDraft.id != null && state.brandDraft.parentId != null }) {
+                action({ "删除系列" }) {
+                    state.brands.firstOrNull { it.id == state.brandDraft.id }?.let(state::confirmDeleteBrand)
+                }
+            }
         }
         footer({ "保存" }) { state.saveBrand() }
     }
@@ -1001,8 +1031,8 @@ internal class WardrobeUi(
                 }
             }
             panel {
-                action({ "品牌 · 已选 ${state.filterDraft.brandIds.size} 个" }) { state.showBrands(BrandMode.FILTER_BRANDS) }
-                action({ "系列 · 已选 ${state.filterDraft.seriesIds.size} 个" }) { state.showBrands(BrandMode.FILTER_SERIES) }
+                action({ "品牌与系列 · 整选 ${state.filterDraft.brandIds.size} 个品牌 · 细选 ${state.filterDraft.seriesIds.size} 个系列" },
+                    fullWidth = true) { state.showBrands(BrandMode.FILTER) }
             }
             space()
             label({ "购入日期范围" }, 18f, bold = true)

@@ -3,12 +3,12 @@ package com.wardrobe.app.storage
 import com.ibm.icu.text.Transliterator
 
 internal val presetBrands = listOf(
-    Triple("优衣库", "UNIQLO", listOf("AIRism", "HEATTECH")),
-    Triple("耐克", "Nike", listOf("Air Max")),
-    Triple("阿迪达斯", "adidas", emptyList()),
-    Triple("李宁", "Li-Ning", emptyList()),
-    Triple("安踏", "ANTA", emptyList()),
-    Triple("无印良品", "MUJI", emptyList()),
+    "优衣库" to "UNIQLO",
+    "耐克" to "Nike",
+    "阿迪达斯" to "adidas",
+    "李宁" to "Li-Ning",
+    "安踏" to "ANTA",
+    "无印良品" to "MUJI",
 )
 
 private val pinyin by lazy { Transliterator.getInstance("Han-Latin; Latin-ASCII") }

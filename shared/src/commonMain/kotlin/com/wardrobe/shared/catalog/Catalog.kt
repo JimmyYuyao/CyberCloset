@@ -84,11 +84,13 @@ data class CatalogFilter(
     val priceTo: Long? = null,
     val colors: Set<ClothingColor> = emptySet(),
     val sort: CatalogSort = CatalogSort.RECENT,
+    /** 整组纳入的品牌 ID，包括未填系列的衣物。 */
     val brands: Set<Long> = emptySet(),
+    /** 单独纳入的系列 ID，与整组品牌取并集。 */
     val series: Set<Long> = emptySet(),
 ) {
     val activeFacets: Int get() = listOf(
-        brands.isNotEmpty(), series.isNotEmpty(),
+        brands.isNotEmpty() || series.isNotEmpty(),
         categories.isNotEmpty(), dateFrom != null || dateTo != null,
         priceFrom != null || priceTo != null, colors.isNotEmpty(),
     ).count { it }

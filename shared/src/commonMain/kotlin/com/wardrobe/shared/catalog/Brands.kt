@@ -23,6 +23,21 @@ fun matchingBrands(entries: List<BrandEntry>, query: String): List<BrandEntry> {
     }.sortedWith(compareBy<BrandEntry> { it.letter == "#" }.thenBy { it.sortKey }.thenBy { it.name }.thenBy { it.id })
 }
 
+/** 搜索结果中的品牌及其可见系列，系列始终位于原品牌下。 */
+internal data class BrandGroup(val brand: BrandEntry, val series: List<BrandEntry>)
+
+/** 品牌命中时保留其全部系列，只有系列命中时保留匹配的子项。 */
+internal fun matchingBrandGroups(entries: List<BrandEntry>, query: String): List<BrandGroup> {
+    val sorted = matchingBrands(entries, "")
+    val matched = matchingBrands(entries, query).mapTo(mutableSetOf()) { it.id }
+    val byBrand = sorted.groupBy { it.parentId }
+    return byBrand[null].orEmpty().mapNotNull { brand ->
+        val children = byBrand[brand.id].orEmpty()
+        if (brand.id in matched) BrandGroup(brand, children)
+        else children.filter { it.id in matched }.takeIf { it.isNotEmpty() }?.let { BrandGroup(brand, it) }
+    }
+}
+
 /** 计算四舍五入到分的单次成本。总价未知或还未穿着时返回空。 */
 fun costPerWear(total: Long?, count: Long): Long? {
     if (total == null || count <= 0) return null
