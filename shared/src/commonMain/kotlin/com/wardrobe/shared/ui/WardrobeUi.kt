@@ -5,6 +5,7 @@ import com.tencent.kuikly.core.base.BorderStyle
 import com.tencent.kuikly.core.base.BoxShadow
 import com.tencent.kuikly.core.base.Color
 import com.tencent.kuikly.core.base.ViewContainer
+import com.tencent.kuikly.core.base.event.layoutFrameDidChange
 import com.tencent.kuikly.core.directives.vfor
 import com.tencent.kuikly.core.directives.vif
 import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
@@ -43,6 +44,7 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.EDIT_CATEGORY }) { categoryEditor() }
             vif({ state.screen == Screen.MOVE_CATEGORY }) { moveCategory() }
             vif({ state.screen == Screen.FILTER }) { filters() }
+            vif({ state.screen == Screen.FILTER_TYPES }) { filterTypeEditor() }
             vif({ state.screen == Screen.COLORS }) { colorsPage() }
             vif({ state.screen == Screen.SETTINGS }) { settings() }
             vif({ state.screen == Screen.THEMES }) { themes() }
@@ -50,6 +52,7 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.ALBUM }) { album() }
             vif({ state.screen == Screen.WEAR_COUNT }) { wearEditor() }
             vif({ state.screen == Screen.BRANDS }) { brands() }
+            vif({ state.screen == Screen.BRAND_DETAIL }) { brandDetail() }
             vif({ state.screen == Screen.BRAND_EDIT }) { brandEditor() }
             vif({ state.screen == Screen.GROUPS }) { groups() }
             vif({ state.screen == Screen.GROUP_DETAIL }) { groupDetail() }
@@ -100,6 +103,7 @@ internal class WardrobeUi(
         heading: Boolean = false,
         number: Boolean = false,
         limit: Int = 0,
+        widthLimit: Float? = null,
     ) = Text {
         attr {
             val content = value()
@@ -107,6 +111,7 @@ internal class WardrobeUi(
             val sizeDp = (size ?: theme.titleSize) * fontScale
             text(content)
             accessibility(content)
+            widthLimit?.let { maxWidth(it) }
             fontSize(sizeDp, false); useDpFontSizeDim()
             lineHeight(sizeDp * 1.42f)
             if (heading) {
@@ -136,6 +141,7 @@ internal class WardrobeUi(
         fullWidth: Boolean = false,
         description: (() -> String)? = null,
         tag: Boolean = false,
+        strongBorder: Boolean = false,
         action: () -> Unit,
     ) = View {
         val textSize = (if (primary) 16f else 14f) * fontScale
@@ -159,7 +165,12 @@ internal class WardrobeUi(
             backgroundColor(Color(if (filled) theme.accent else if (simpleTag) theme.background else theme.card))
             val lineStyle = if (theme == WardrobeTheme.CUTE && tag) BorderStyle.DASHED else BorderStyle.SOLID
             val lineWidth = if (simpleTag) 0f else if (theme == WardrobeTheme.ANIME || tag && theme == WardrobeTheme.EUROPE) 2f else 1f
-            border(Border(lineWidth, lineStyle, Color(if (filled && theme != WardrobeTheme.CUTE) theme.accent else theme.edge)))
+            val borderColor = when {
+                filled && theme != WardrobeTheme.CUTE -> theme.accent
+                strongBorder -> theme.muted
+                else -> theme.edge
+            }
+            border(Border(lineWidth, lineStyle, Color(borderColor)))
             if (tag && theme == WardrobeTheme.ANIME) boxShadow(BoxShadow(1.5f, 1.5f, 0.8f, Color(theme.edge)))
             accessibility((description ?: title)())
         }
@@ -195,6 +206,7 @@ internal class WardrobeUi(
         showTitle: Boolean = true,
         clear: (() -> Unit)? = null,
         numeric: Boolean = false,
+        strongBorder: Boolean = false,
         change: (String) -> Unit,
     ) = View {
         val initial = value()
@@ -205,7 +217,7 @@ internal class WardrobeUi(
                 if (showTitle) marginTop(5f)
                 flexDirectionRow(); alignItemsCenter(); paddingLeft(12f); paddingRight(12f)
                 backgroundColor(Color(state.theme.card)); borderRadius(state.theme.radius)
-                border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge)))
+                border(Border(1f, BorderStyle.SOLID, Color(if (strongBorder) state.theme.muted else state.theme.edge)))
             }
             if (!showTitle) {
                 icon("search", 20f) { state.theme.muted }
@@ -235,7 +247,12 @@ internal class WardrobeUi(
     }
 
     /** 将主题图案铺在标题后方，正文与操作仍可在窄屏下自然换行。 */
-    private fun ViewContainer<*, *>.header(title: () -> String, back: Boolean = true, extra: ViewContainer<*, *>.() -> Unit = {}) = View {
+    private fun ViewContainer<*, *>.header(
+        title: () -> String,
+        back: Boolean = true,
+        titleWidthLimit: Float? = null,
+        extra: ViewContainer<*, *>.() -> Unit = {},
+    ) = View {
         attr { flexDirectionColumn(); backgroundColor(Color(state.theme.card)) }
         ornament { state.theme }
         View {
@@ -244,7 +261,7 @@ internal class WardrobeUi(
                 paddingLeft(16f); paddingRight(16f); paddingTop(10f); paddingBottom(8f); minHeight(66f)
             }
             if (back) action({ "‹ 返回" }, action = state::back)
-            label(title, if (back) 26f else null, heading = true)
+            label(title, if (back) 26f else null, heading = true, widthLimit = titleWidthLimit)
             extra()
         }
         View { attr { height(1f); backgroundColor(Color(state.theme.edge)) } }
@@ -257,16 +274,20 @@ internal class WardrobeUi(
         }
     }
 
-    private fun ViewContainer<*, *>.scrolled(restoreHome: Boolean = false, content: ViewContainer<*, *>.() -> Unit) = Scroller {
+    private fun ViewContainer<*, *>.scrolled(
+        restoreHome: Boolean = false,
+        initialOffset: Float = if (restoreHome) state.homeOffset else 0f,
+        onOffset: ((Float) -> Unit)? = if (restoreHome) ({ state.homeOffset = it }) else null,
+        content: ViewContainer<*, *>.() -> Unit,
+    ) = Scroller {
         val scroller = this
-        val offset = if (restoreHome) state.homeOffset else 0f
-        var restored = offset == 0f
+        var restored = initialOffset == 0f
         attr { flex(1f); width(viewport()); bouncesEnable(false) }
-        if (restoreHome) event {
+        if (onOffset != null) event {
             contentSizeChanged { _, height ->
-                if (!restored && height > offset) { restored = true; scroller.setContentOffset(0f, offset) }
+                if (!restored && height > 0f) { restored = true; scroller.setContentOffset(0f, initialOffset) }
             }
-            scroll { if (restored) state.homeOffset = it.offsetY.coerceAtLeast(0f) }
+            scroll { if (restored) onOffset(it.offsetY.coerceAtLeast(0f)) }
         }
         View {
             attr { flexDirectionColumn(); paddingLeft(16f); paddingRight(16f); paddingBottom(20f); width(viewport()) }
@@ -1060,92 +1081,211 @@ internal class WardrobeUi(
             footer({ "新增种类" }) { state.categoryEditor() }
         }
         vif({ state.brandDirectory }) {
-            brandList(BrandMode.MANAGE, null)
+            brandDirectory(managing = true)
+            footer({ "添加品牌" }) { state.editBrand() }
         }
     }
 
-    /** 管理和筛选保留品牌两级结构，录入只列出当前需要选择的层级。 */
+    /** 筛选使用分组目录，衣物录入继续使用对应层级的单选页。 */
     private fun ViewContainer<*, *>.brands() {
         val mode = state.brandMode
         val parent = state.brandParent
         header({
-            when {
-                parent != null -> "${state.brandName(parent)} · 品牌分类"
-                mode == BrandMode.FILTER -> "按品牌和分类筛选"
-                mode == BrandMode.PICK_BRAND -> "选择品牌"
-                else -> "品牌分类"
+            when (mode) {
+                BrandMode.FILTER -> "按品牌和分类筛选"
+                BrandMode.PICK_BRAND -> "选择品牌"
+                else -> "${state.brandName(parent)} · 品牌分类"
             }
         })
-        error()
-        brandList(mode, parent)
-        if (mode == BrandMode.FILTER) footer({ "完成" }) { state.backFromBrands() }
-    }
-
-    private fun ViewContainer<*, *>.brandList(mode: BrandMode, parent: Long?) {
-        val managing = mode == BrandMode.MANAGE
-        val grouped = managing || mode == BrandMode.FILTER
-        scrolled {
-            val searchLabel = if (grouped) "搜索品牌或分类" else if (parent == null) "搜索品牌" else "搜索当前品牌的分类"
-            each({ listOf(state.brandInputRevision) }) { _ ->
-                input(searchLabel, { state.brandQuery }, "名称、拼音或首字母", clear = state::clearBrandSearch, change = state::searchBrands)
-            }
-            if (managing) action({ "添加品牌" }) { state.editBrand() }
-            if (managing) vif({ state.brandNotice.isNotBlank() }) { label({ state.brandNotice }, muted = true) }
+        if (mode == BrandMode.FILTER) {
+            brandDirectory(managing = false)
+            footer({ "完成" }) { state.backFromBrands() }
+        } else scrolled {
+            space()
+            brandSearch(if (parent == null) "搜索品牌" else "搜索当前品牌的分类")
             if (mode == BrandMode.PICK_SERIES) action({ "清除品牌分类" }) {
                 state.updateGarment { it.copy(seriesId = null) }
                 state.go(Screen.EDIT)
             }
-            if (grouped) {
-                vif({ state.visibleBrandGroups().isEmpty() }) { label({ "未找到条目" }, muted = true) }
-                each({ state.visibleBrandGroups().map { it.brand.letter }.distinct() }) { letter ->
-                    column {
-                        label({ letter }, 20f, bold = true)
-                        each({ state.visibleBrandGroups().filter { it.brand.letter == letter } }) { group ->
-                            brandGroup(group, managing)
+            vif({ state.visibleBrands().isEmpty() }) { label({ "未找到条目" }, muted = true) }
+            each({ state.visibleBrands() }) { item ->
+                action({ item.name }, fullWidth = true) { state.selectGarmentBrand(item) }
+            }
+        }
+    }
+
+    private fun ViewContainer<*, *>.brandSearch(title: String) {
+        each({ listOf(state.brandInputRevision) }) { _ ->
+            input(title, { state.brandQuery }, "名称、拼音或首字母", clear = state::clearBrandSearch,
+                strongBorder = true, change = state::searchBrands)
+        }
+    }
+
+    /** 保留来源列表的滚动位置，改名重排时以品牌身份恢复锚点。 */
+    private fun ViewContainer<*, *>.brandDirectory(managing: Boolean) = Scroller {
+        val scroller = this
+        val initialOffset = state.brandListOffset(managing)
+        val anchor = state.brandListAnchor(managing)
+        var offset = initialOffset
+        var restored = false
+        attr { flex(1f); width(viewport()); bouncesEnable(false) }
+        event {
+            contentSizeChanged { _, height ->
+                if (!restored && height > 0f && (anchor == null || state.visibleBrandGroups().none { it.brand.id == anchor.id })) {
+                    restored = true
+                    scroller.setContentOffset(0f, initialOffset)
+                }
+            }
+            scroll {
+                if (restored) {
+                    offset = it.offsetY.coerceAtLeast(0f)
+                    state.rememberBrandListOffset(managing, offset)
+                }
+            }
+        }
+        View {
+            attr { flexDirectionColumn(); paddingLeft(16f); paddingRight(16f); paddingBottom(20f); width(viewport()) }
+            space()
+            brandSearch("搜索品牌或分类")
+            brandLoadStatus()
+            vif({ state.brandLoad == BrandLoad.READY && state.visibleBrandGroups().isEmpty() }) {
+                column {
+                    label({ "未找到匹配的品牌或分类" }, muted = true)
+                    vif({ state.brandQuery.isNotBlank() }) { action({ "清除搜索" }) { state.clearBrandSearch() } }
+                }
+            }
+            each({
+                val groups = state.visibleBrandGroups()
+                groups.mapIndexed { index, group -> group to (groups.getOrNull(index - 1)?.brand?.letter != group.brand.letter) }
+            }) { (group, firstInLetter) ->
+                View {
+                    var top = 0f
+                    attr { flexDirectionColumn() }
+                    event {
+                        layoutFrameDidChange {
+                            top = it.y
+                            if (!restored && anchor?.id == group.brand.id) {
+                                restored = true
+                                scroller.setContentOffset(0f, (top - anchor.inset).coerceAtLeast(0f))
+                            }
                         }
                     }
-                }
-            } else {
-                vif({ state.visibleBrands().isEmpty() }) { label({ "未找到条目" }, muted = true) }
-                each({ state.visibleBrands() }) { item ->
-                    action({ item.name }, fullWidth = true) { state.actOnBrand(item) }
+                    if (firstInLetter) {
+                        space(20f)
+                        label({ group.brand.letter }, 18f, bold = true, heading = true)
+                        space(4f)
+                    }
+                    brandDirectoryRow(group, managing) { state.openBrand(group.brand, top - offset) }
+                    View { attr { height(1f); backgroundColor(Color(state.theme.edge)) } }
                 }
             }
         }
     }
 
-    /** 每个品牌持有自己的子标签，展开动作独立于管理和勾选。 */
-    private fun ViewContainer<*, *>.brandGroup(group: BrandGroup, managing: Boolean) = panel {
-        val brand = group.brand
-        val expanded = { brand.id in state.expandedBrands }
-        row {
-            attr { justifyContentSpaceBetween() }
-            if (managing) {
-                row {
-                    label({ brand.name }, 18f, bold = true)
-                    label({ " · ${brand.uses} 件衣物" }, 14f, muted = true)
-                }
-            } else {
-                action({ "${brand.name} · ${state.brandSelectionLabel(brand.id)}" },
-                    active = { brand.id in state.filterDraft.brandIds }) { state.actOnBrand(brand) }
-            }
-            action({ if (expanded()) "收起分类" else "展开分类" },
-                description = { "${if (expanded()) "收起" else "展开"}${brand.name}分类" }) { state.toggleBrandGroup(brand.id) }
-        }
-        if (managing) row {
-            action({ "添加分类" }, description = { "为${brand.name}添加分类" }) { state.editBrand(parent = brand.id) }
-            action({ "编辑品牌" }, description = { "编辑品牌${brand.name}" }) { state.editBrand(brand) }
-            action({ "删除品牌" }, description = { "删除品牌${brand.name}" }) { state.confirmDeleteBrand(brand) }
-        }
-        vif(expanded) {
+    private fun ViewContainer<*, *>.brandLoadStatus() {
+        vif({ state.brandLoad == BrandLoad.LOADING }) { label({ "正在读取品牌目录…" }, muted = true) }
+        vif({ state.brandLoad == BrandLoad.FAILED }) {
             column {
-                attr { paddingLeft(16f) }
-                label({ if (group.series.isEmpty()) "暂无分类" else "自定义分类" }, 14f, muted = true)
+                label({ "品牌目录读取失败" }, bold = true)
+                action({ "重试" }) { state.reloadBrands() }
+            }
+        }
+    }
+
+    /** 右侧整选和名称区各有独立的交互节点。大字号时两者上下排列。 */
+    private fun ViewContainer<*, *>.brandDirectoryRow(group: BrandGroup, managing: Boolean, open: () -> Unit) = View {
+        val brand = group.brand
+        val stack = !managing && viewport() < 400f && fontScale > 1.2f
+        attr {
+            if (stack) { flexDirectionColumn(); alignItemsStretch() }
+            else { flexDirectionRow(); alignItemsCenter() }
+            backgroundColor(Color(state.theme.card))
+        }
+        View {
+            attr {
+                if (!stack) flex(1f)
+                minHeight(48f); flexDirectionRow(); alignItemsCenter(); padding(10f)
+                accessibility("打开${brand.name}品牌专页")
+            }
+            View {
+                attr {
+                    size(34f, 34f); allCenter(); marginRight(10f); borderRadius(state.theme.radius)
+                    backgroundColor(Color(state.theme.background))
+                }
+                label({ brand.letter }, 14f, bold = true, heading = true, centered = true)
+            }
+            View {
+                attr { flex(1f); flexDirectionColumn() }
+                label({ brand.name }, 17f, bold = true)
+                label({ "${group.seriesCount} 个分类 · ${brand.uses} 件衣物" }, 13f, muted = true)
+                if (group.matchedSeries.isNotEmpty()) {
+                    label({ group.matchedSeries.joinToString("、", prefix = "匹配 · ") { it.name } }, 13f, muted = true)
+                }
+            }
+            event { click { open() } }
+        }
+        if (!managing) View {
+            attr { paddingLeft(8f); paddingRight(8f); paddingBottom(if (stack) 8f else 0f) }
+            action({ state.brandSelectionLabel(brand.id) }, fullWidth = true, strongBorder = true,
+                active = { brand.id in state.filterDraft.brandIds },
+                description = { "${brand.name} · ${state.brandSelectionLabel(brand.id)}" }) {
+                state.toggleBrandFilter(brand)
+            }
+        }
+    }
+
+    /** 品牌专页复用目录条目与引用件数，按来源提供细选或分类管理。 */
+    private fun ViewContainer<*, *>.brandDetail() {
+        val brand = state.brands.firstOrNull { it.id == state.detailBrandId }
+        header({ brand?.name ?: "品牌专页" }, titleWidthLimit = viewport() - 32f)
+        scrolled {
+            error()
+            brandLoadStatus()
+            if (brand != null) {
+                space()
+                if (brand.alias.isNotBlank()) label({ brand.alias }, 15f, muted = true)
+                label({ "${state.detailSeries().size} 个分类 · ${brand.uses} 件衣物" }, 14f, muted = true)
+                space(8f)
                 row {
-                    each({ group.series }) { item ->
-                        action({ item.name }, tag = true, description = { "${brand.name} · ${item.name}" },
-                            active = { !managing && (brand.id in state.filterDraft.brandIds || item.id in state.filterDraft.seriesIds) }) {
-                            state.actOnBrand(item)
+                    action({ "编辑品牌" }) { state.editBrand(brand) }
+                    if (state.brandMode == BrandMode.FILTER) {
+                        action({ if (state.managingBrandSeries) "返回品牌筛选" else "管理分类" }) {
+                            state.toggleBrandSeriesManagement()
+                        }
+                    }
+                }
+                space()
+                vif({ state.managingBrandSeries }) {
+                    column {
+                        label({ "品牌分类" }, 18f, bold = true, heading = true)
+                        action({ "添加分类" }) { state.editBrand(parent = brand.id) }
+                    }
+                }
+                vif({ !state.managingBrandSeries }) {
+                    column {
+                        action({ if (brand.id in state.filterDraft.brandIds) "✓ 全部品牌衣物" else "整选品牌" },
+                            active = { brand.id in state.filterDraft.brandIds }) { state.toggleBrandFilter(brand) }
+                        label({
+                            if (brand.id in state.filterDraft.brandIds) "当前包含未填写品牌分类的衣物。改为细选后，仅包含勾选的分类。"
+                            else "可勾选指定分类。未填写分类的衣物只包含在整选范围内。"
+                        }, 14f, muted = true)
+                    }
+                }
+                vif({ state.detailSeries().isEmpty() }) { label({ "暂无分类" }, muted = true) }
+                each({ state.detailSeries() }) { item ->
+                    View {
+                        attr { flexDirectionColumn(); paddingTop(8f); paddingBottom(8f) }
+                        View { attr { height(1f); backgroundColor(Color(state.theme.edge)) } }
+                        space(8f)
+                        vif({ state.managingBrandSeries }) {
+                            action({ "${item.name} · 编辑" }, fullWidth = true) { state.editBrand(item) }
+                        }
+                        vif({ !state.managingBrandSeries }) {
+                            action({ if (state.isSeriesSelected(item)) "✓ ${item.name}" else item.name }, fullWidth = true,
+                                active = { state.isSeriesSelected(item) }) { state.toggleBrandFilter(item) }
+                        }
+                        vif({ matchingBrandSeries(listOf(item), state.brandQuery).isNotEmpty() }) {
+                            label({ "搜索匹配" }, 13f, muted = true)
                         }
                     }
                 }
@@ -1156,14 +1296,23 @@ internal class WardrobeUi(
     /** 编辑条目的显示名、别名及用于多音字纠正的拼音。 */
     private fun ViewContainer<*, *>.brandEditor() {
         header({ if (state.brandDraft.parentId == null) "品牌资料" else "品牌分类资料" })
-        error()
         scrolled {
+            space()
             state.brandDraft.parentId?.let { label({ "所属品牌 · ${state.brandName(it)}" }, muted = true) }
             input("名称", { state.brandDraft.name }) { state.brandDraft = state.brandDraft.copy(name = it) }
-            input("别名", { state.brandDraft.alias }) { state.brandDraft = state.brandDraft.copy(alias = it) }
-            input("拼音校正", { state.brandDraft.spelling }, "按音节分开，留空自动生成") { state.brandDraft = state.brandDraft.copy(spelling = it) }
-            vif({ state.brandDraft.id != null && state.brandDraft.parentId != null }) {
-                action({ "删除品牌分类" }) {
+            error()
+            action({ if (state.brandExtraFields) "收起别名与拼音" else "别名与拼音" }) { state.toggleBrandExtraFields() }
+            vif({ state.brandExtraFields }) {
+                column {
+                    input("别名", { state.brandDraft.alias }) { state.brandDraft = state.brandDraft.copy(alias = it) }
+                    input("拼音校正", { state.brandDraft.spelling }, "按音节分开，留空自动生成") {
+                        state.brandDraft = state.brandDraft.copy(spelling = it)
+                    }
+                }
+            }
+            space()
+            vif({ state.brandDraft.id != null }) {
+                action({ if (state.brandDraft.parentId == null) "删除品牌" else "删除品牌分类" }) {
                     state.brands.firstOrNull { it.id == state.brandDraft.id }?.let(state::confirmDeleteBrand)
                 }
             }
@@ -1196,6 +1345,9 @@ internal class WardrobeUi(
         scrolled {
             error()
             label({ "「${state.moving?.name}」仍有关联衣物，请选择接收种类。" })
+            vif({ state.categoryRemovalNotice(state.moving?.id).isNotEmpty() }) {
+                label({ state.categoryRemovalNotice(state.moving?.id) }, 14f, muted = true)
+            }
             space()
             each({ state.categories.filter { it.id != state.moving?.id } }) { category ->
                 action({ state.categoryPath(category.id) }, active = { state.replacementId == category.id }) { state.replacementId = category.id }
@@ -1211,24 +1363,55 @@ internal class WardrobeUi(
         }
     }
 
+    /** 从筛选进入独立种类编辑列表，原筛选草稿由状态层保留。 */
+    private fun ViewContainer<*, *>.filterTypeEditor() {
+        header({ "编辑种类" })
+        scrolled(initialOffset = state.filterTypeEditOffset, onOffset = { state.filterTypeEditOffset = it }) {
+            space()
+            input("搜索种类", { state.filterTypeEditQuery }, "输入种类名称") { state.filterTypeEditQuery = it }
+            row {
+                each({ state.matchingTypes(state.filterTypeEditQuery) }) { type ->
+                    action({ type.name }, tag = true) { state.categoryEditor(type) }
+                }
+            }
+            vif({ state.matchingTypes(state.filterTypeEditQuery).isEmpty() }) {
+                label({ "没有匹配的种类。" }, muted = true)
+            }
+        }
+    }
+
     /** 按种类、日期、价格和颜色排列筛选，底部保留重置和应用。 */
     private fun ViewContainer<*, *>.filters() {
         header({ "筛选" })
         error()
-        scrolled {
+        scrolled(initialOffset = state.filterOffset, onOffset = { state.filterOffset = it }) {
             panel {
-                action({ "衣物种类 · 已选 ${state.filterDraft.categoryIds.size} 项 · ${if (state.filterTypesExpanded) "收起" else "展开"}" },
-                    fullWidth = true) { state.filterTypesExpanded = !state.filterTypesExpanded }
+                row {
+                    action({ "衣物种类 · 已选 ${state.filterDraft.categoryIds.size} 项 · ${if (state.filterTypesExpanded) "收起" else "展开"}" }) {
+                        state.filterTypesExpanded = !state.filterTypesExpanded
+                    }
+                    action({ "编辑种类" }) { state.editFilterTypes() }
+                }
                 vif({ state.filterTypesExpanded }) {
-                    each({ listOf(state.filterInputRevision) }) { _ ->
-                        input("查找种类", { state.filterTypeQuery }, "输入种类名称") { state.filterTypeQuery = it }
+                    vif({ state.filterDraft.categoryIds.isNotEmpty() }) {
+                        column {
+                            label({ "已选种类" }, 14f, bold = true)
+                            row {
+                                each({ state.categories.filter { it.id in state.filterDraft.categoryIds } }) { type ->
+                                    action({ type.name }, active = { true }, tag = true,
+                                        description = { "${type.name} · 已选" }) { state.toggleFilterCategory(type) }
+                                }
+                            }
+                        }
+                    }
+                    each({ listOf(state.filterTypeInputRevision) }) { _ ->
+                        input("查找种类", { state.filterTypeQuery }, "输入种类名称", clear = state::clearFilterTypeSearch) {
+                            state.filterTypeQuery = it
+                        }
                     }
                     row {
-                        each({ state.matchingTypes(state.filterTypeQuery) }) { type ->
-                            action({ type.name }, active = { type.id in state.filterDraft.categoryIds }, tag = true,
-                                description = { "${type.name} · ${if (type.id in state.filterDraft.categoryIds) "已选" else "未选"}" }) {
-                                state.toggleFilterCategory(type)
-                            }
+                        each({ state.matchingTypes(state.filterTypeQuery).filterNot { it.id in state.filterDraft.categoryIds } }) { type ->
+                            action({ type.name }, tag = true, description = { "${type.name} · 未选" }) { state.toggleFilterCategory(type) }
                         }
                     }
                     vif({ state.matchingTypes(state.filterTypeQuery).isEmpty() }) { label({ "没有匹配的种类。" }, muted = true) }

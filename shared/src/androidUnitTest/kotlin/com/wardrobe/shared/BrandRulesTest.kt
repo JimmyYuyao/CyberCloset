@@ -1,10 +1,12 @@
 package com.wardrobe.shared
 
 import com.wardrobe.shared.catalog.BrandEntry
+import com.wardrobe.shared.catalog.ClothingColor
 import com.wardrobe.shared.catalog.costPerWear
 import com.wardrobe.shared.catalog.matchingBrandGroups
 import com.wardrobe.shared.catalog.matchingBrands
 import com.wardrobe.shared.catalog.wearCostLabel
+import com.wardrobe.shared.ui.FilterDraft
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -34,9 +36,36 @@ class BrandRulesTest {
         )
         val sameName = matchingBrandGroups(entries, "tq")
         assertEquals(listOf(2L, 1L), sameName.map { it.brand.id })
-        assertEquals(listOf(listOf(4L), listOf(3L)), sameName.map { group -> group.series.map { it.id } })
+        assertEquals(listOf(listOf(4L), listOf(3L)), sameName.map { group -> group.matchedSeries.map { it.id } })
+        assertEquals(listOf(1, 2), sameName.map { it.seriesCount })
         val brand = matchingBrandGroups(entries, "yyk").single()
-        assertEquals(listOf(5L, 3L), brand.series.map { it.id })
+        assertEquals(2, brand.seriesCount)
+        assertEquals(emptyList(), brand.matchedSeries)
+    }
+
+    @Test
+    fun wholeBrandAndSeriesSwitchWithoutChangingAnotherBrand() {
+        val parent = BrandEntry(1, null, "优衣库", "", "youyiku", "yyk")
+        val child = BrandEntry(3, 1, "通勤", "", "tongqin", "tq")
+        val children = setOf(3L, 5L)
+        val initial = FilterDraft(brandIds = setOf(2), seriesIds = setOf(3, 7))
+        val whole = initial.toggleBrand(parent, children)
+        assertEquals(setOf(1L, 2L), whole.brandIds)
+        assertEquals(setOf(7L), whole.seriesIds)
+        val partial = whole.toggleBrand(child, children)
+        assertEquals(setOf(2L), partial.brandIds)
+        assertEquals(setOf(5L, 7L), partial.seriesIds)
+        assertEquals(whole, partial.toggleBrand(parent, children))
+        assertEquals(setOf(2L), whole.toggleBrand(parent, children).brandIds)
+    }
+
+    @Test
+    fun deletionKeepsRecipientAndUnrelatedDraftConditions() {
+        val initial = FilterDraft(categoryIds = setOf(11, 12), brandIds = setOf(2), seriesIds = setOf(3, 7),
+            priceTo = "30.00", dateFrom = "2026-12-01", colors = setOf(ClothingColor.BLUE))
+        assertEquals(initial.copy(categoryIds = setOf(12), brandIds = emptySet(), seriesIds = setOf(7)),
+            initial.removeCategory(11).removeBrand(2).removeBrand(3))
+        assertEquals(emptySet(), FilterDraft(categoryIds = setOf(11)).removeCategory(11).categoryIds)
     }
 
     @Test
