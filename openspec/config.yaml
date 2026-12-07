@@ -8,6 +8,8 @@ context: |
   人工需求批准必须对应当前提案与规格，不得由 Agent 代为批准。
   新功能使用 feat/<变更ID>，修复使用 fix/<变更ID>，纯维护使用 chore/<变更ID>。
   Kotlin 接口及其每个成员须有独立的中文 KDoc。相关跨变更记录从 docs/项目记忆/README.md 查阅。
+  Markdown 写作前加载 .agents/skills/technical-documentation/SKILL.md。移动界面设计和评审加载 .agents/skills/mobile-design/SKILL.md。
+  新增或修改用户功能必须同步 README、受影响的 docs 文档及应用内离线教程。按 docs/开发流程.md 记录并核对交付证据。
 
 operations:
   apply:

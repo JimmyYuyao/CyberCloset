@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.jar binary
+
+# 保留入库技能的上游排版和许可证原文。
+.agents/skills/** whitespace=-blank-at-eol,-blank-at-eof,space-before-tab,cr-at-eol

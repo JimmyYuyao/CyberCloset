@@ -110,7 +110,11 @@ try {
 
 创建需求 → 人工审核 → 制定计划 → 执行计划 → 单元测试 → 集成测试 → 审核代码 → 完成提交。
 
-从[开发流程与规格规范](docs/开发流程.md)开始。新增功能用 `feat/<变更ID>`，修复用 `fix/<变更ID>`，纯维护用 `chore/<变更ID>`。各 Agent 共用 [AGENTS.md](AGENTS.md)、[正式规格](openspec/specs/project-foundation/spec.md)与[项目记忆](docs/项目记忆/README.md)。当前交付落在本地 Git，可用 `git remote -v` 查看已配置的远程地址。
+从[开发流程与规格规范](docs/开发流程.md)开始。新增功能用 `feat/<变更ID>`，修复用 `fix/<变更ID>`，纯维护用 `chore/<变更ID>`。各 Agent 共用 [AGENTS.md](AGENTS.md)、[正式规格](openspec/specs/project-foundation/spec.md)与[项目记忆](docs/项目记忆/README.md)。先在工作分支完成本地提交。需要远程交付时，用 `git remote -v` 检查远程地址，并确认目标分支。
+
+新增或修改用户功能时，同一变更更新本 README 的功能摘要、`docs/` 中受影响的文档和应用内离线教程。提交前按交付版本核对入口、操作步骤和截图。[文档更新与评审流程](docs/开发流程.md#文档更新与评审) · [用户教程](docs/用户教程.md)
+
+写 Markdown 前加载文档技能，设计或评审移动界面前加载移动设计技能。项目所用的技能和配套资料随仓库提供。[项目技能索引](docs/项目技能.md)
 
 - `shared/` 共享 Kuikly 页面与逻辑。
 - `androidApp/` Android 宿主与平台接入。

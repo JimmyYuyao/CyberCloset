@@ -15,6 +15,8 @@
 
 ## 仓库约定
 
+- 编写或修改仓库中的 Markdown 文档前，必须加载并应用 [technical-documentation](.agents/skills/technical-documentation/SKILL.md)。移动界面设计和评审先加载 [mobile-design](.agents/skills/mobile-design/SKILL.md)。其他技能按任务从[项目技能索引](docs/项目技能.md)选择。客户端未自动加载技能时，直接读取同一个 `SKILL.md` 和该任务需要的配套资料。
+- 新增或修改用户功能时，在同一变更更新 `README.md`、`docs/` 中受影响的文档和应用内离线教程。计划列出章节和图示。实施对照源码与实测界面，评审核对内容、截图和链接。[文档更新与评审流程](docs/开发流程.md#文档更新与评审)
 - `shared` 放共享 Kuikly 页面与逻辑，`androidApp` 放 Android 宿主及平台接入。
 - 接口和成员须有独立的中文 KDoc，内部与私有接口同样适用。平台入口、回调及桥接函数要说明调用契约。详情见正式规格。
 - 分支前缀、提案类型和提交摘要的类型应一致，提交摘要使用 `类型(变更ID): 中文摘要`。提交前用 `git diff --cached` 确认范围。
