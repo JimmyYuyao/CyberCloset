@@ -33,6 +33,10 @@ internal class WardrobeImageAdapter(context: Context) : IKRImageAdapter {
         "wardrobe://trim-anime" to R.drawable.wardrobe_trim_anime,
         "wardrobe://trim-gothic" to R.drawable.wardrobe_trim_gothic,
         "wardrobe://gothic-arch" to R.drawable.wardrobe_gothic_arch,
+        "wardrobe://group-folder" to R.drawable.wardrobe_group_folder,
+        "wardrobe://group-header" to R.drawable.wardrobe_group_header,
+        "wardrobe://member-placeholder" to R.drawable.wardrobe_member_photo_placeholder,
+        "wardrobe://member-source" to R.drawable.wardrobe_member_source,
     )
     private val images = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount

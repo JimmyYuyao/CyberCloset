@@ -86,8 +86,7 @@ class GarmentAlbumTest {
                 legacy.execSQL("INSERT INTO garment_color VALUES (1, 'BLUE', 0, 1)")
                 legacy.version = 1
             }
-            fun open() = Room.databaseBuilder(context, WardrobeDatabase::class.java, filename)
-                .addMigrations(WardrobeDatabase.MIGRATION_1_2, WardrobeDatabase.MIGRATION_2_3, WardrobeDatabase.MIGRATION_3_4).build()
+            fun open() = WardrobeDatabase.create(context, filename)
             val upgraded = open()
             try {
                 val store = WardrobeStore(upgraded)

@@ -92,8 +92,16 @@ internal data class GarmentWithParts(
     @Relation(parentColumn = "id", entityColumn = "garmentId") val colors: List<ColorRow>,
 )
 
-@Entity(tableName = "wardrobe_group", indices = [Index(value = ["kind", "nameKey"], unique = true)])
-internal data class GroupRow(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val nameKey: String, val kind: String)
+/** 分组的直接父引用，顶层为空。 */
+@Entity(
+    tableName = "wardrobe_group",
+    foreignKeys = [ForeignKey(entity = GroupRow::class, parentColumns = ["id"], childColumns = ["parentId"], onDelete = ForeignKey.RESTRICT)],
+    indices = [Index(value = ["parentId", "kind", "nameKey"], unique = true)],
+)
+internal data class GroupRow(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val nameKey: String,
+    val kind: String, val parentId: Long? = null,
+)
 
 @Entity(
     tableName = "group_member", primaryKeys = ["groupId", "garmentId"],
@@ -105,7 +113,15 @@ internal data class GroupRow(@PrimaryKey(autoGenerate = true) val id: Long = 0, 
 )
 internal data class GroupMemberRow(val groupId: Long, val garmentId: Long, val slot: String)
 
-internal data class GroupMemberCover(val groupId: Long, val garmentId: Long, val slot: String, val name: String, val photoKey: String?)
+/** 成员页所需的原档案标题及封面键。 */
+internal data class GroupMemberCover(val garmentId: Long, val name: String, val photoKey: String?)
+
+/** 对同一祖先去重后的成员数。 */
+internal data class GroupMemberCount(val groupId: Long, val memberCount: Int)
+
+/** 目录排序使用的轻量档案字段，不读取照片和备注。 */
+internal data class GarmentOrderRow(val id: Long, val updatedAt: Long, val purchasedOn: String?, val total: Long?,
+    val wearCount: Long, val seriesId: Long?)
 internal data class GarmentAmount(val id: Long, val name: String, val priceMode: String, val full: Long?, val deposit: Long?, val balance: Long?)
 
 /** 按 SQLite 约束读取和修改衣柜数据；组合写入由仓储包在事务中。 */
@@ -117,23 +133,52 @@ internal interface WardrobeDao {
     /** 按稳定 ID 读取分组，已删除时返回空。 */
     @Query("SELECT * FROM wardrobe_group WHERE id = :id") suspend fun group(id: Long): GroupRow?
 
-    /** 查找同类型且规范化名称相同的分组。 */
-    @Query("SELECT id FROM wardrobe_group WHERE kind = :kind AND nameKey = :key") suspend fun sameGroup(kind: String, key: String): Long?
+    /** 查找同父级、同类型且规范化名称相同的分组。空父级查顶层。 */
+    @Query("SELECT id FROM wardrobe_group WHERE parentId IS :parentId AND kind = :kind AND nameKey = :key LIMIT 1")
+    suspend fun sameGroup(parentId: Long?, kind: String, key: String): Long?
 
     /** 新建分组并返回 ID。重复的同类名称由调用方提示。 */
     @Insert suspend fun addGroup(row: GroupRow): Long
 
-    /** 按原 ID 更新分组的名称。 */
+    /** 按原 ID 更新分组的名称或直接父级，写入规则由事务调用方校验。 */
     @Update suspend fun updateGroup(row: GroupRow)
 
-    /** 删除组与关联成员，原衣物和照片保留。 */
+    /** 删除叶节点与其直接成员引用。父节点由限制外键保护。 */
     @Query("DELETE FROM wardrobe_group WHERE id = :id") suspend fun deleteGroup(id: Long)
 
-    /** 读取成员和第一张照片的键，未录入照片时封面为空。 */
-    @Query("SELECT m.groupId, m.garmentId, m.slot, g.name, p.photoKey FROM group_member m JOIN garment g ON g.id=m.garmentId LEFT JOIN photo p ON p.garmentId=g.id AND p.position=0 ORDER BY m.rowid")
-    suspend fun memberCovers(): List<GroupMemberCover>
+    /** 按当前成员页 ID 读取档案与第一张照片的键，没有照片时封面为空。 */
+    @Query("SELECT g.id AS garmentId, g.name, p.photoKey FROM garment g LEFT JOIN photo p ON p.garmentId=g.id AND p.position=0 WHERE g.id IN (:ids)")
+    suspend fun memberCovers(ids: List<Long>): List<GroupMemberCover>
 
-    /** 读取组与衣物关系，用于计算多个组的成员并集。 */
+    /** 递归展开目录并按祖先统计唯一衣物，空节点返回零件。 */
+    @Query("""
+        WITH RECURSIVE tree(groupId, childId) AS (
+            SELECT id, id FROM wardrobe_group
+            UNION SELECT tree.groupId, g.id FROM tree JOIN wardrobe_group g ON g.parentId=tree.childId
+        )
+        SELECT tree.groupId, COUNT(DISTINCT m.garmentId) AS memberCount
+        FROM tree LEFT JOIN group_member m ON m.groupId=tree.childId GROUP BY tree.groupId
+    """)
+    suspend fun groupMemberCounts(): List<GroupMemberCount>
+
+    /** 以绑定参数安全地解析多个分支的直接成员边。 */
+    @RawQuery
+    suspend fun scopeMemberships(query: SupportSQLiteQuery): List<GroupMemberRow>
+
+    /** 读取一件衣物的直接归属，不含祖先。 */
+    @Query("SELECT groupId FROM group_member WHERE garmentId = :id")
+    suspend fun garmentGroups(id: Long): List<Long>
+
+    /** 读取筛选后排序所需的轻量字段。 */
+    @RawQuery
+    suspend fun orderRows(query: SupportSQLiteQuery): List<GarmentOrderRow>
+
+    /** 根据已经排好的档案 ID 读当前页完整行和照片。 */
+    @Transaction
+    @Query("SELECT * FROM garment WHERE id IN (:ids)")
+    suspend fun garmentPage(ids: List<Long>): List<GarmentWithParts>
+
+    /** 读取全部直接映射，为无分组筛选的路径排序选择代表节点。 */
     @Query("SELECT * FROM group_member") suspend fun memberships(): List<GroupMemberRow>
 
     /** 添加成员，已有成员不重复写入且保留位置。 */
@@ -260,7 +305,7 @@ internal interface WardrobeDao {
 }
 
 @Database(entities = [CategoryRow::class, BrandRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class,
-    CatalogMetadata::class, AppearancePreference::class, GroupRow::class, GroupMemberRow::class], version = 4)
+    CatalogMetadata::class, AppearancePreference::class, GroupRow::class, GroupMemberRow::class], version = 5)
 internal abstract class WardrobeDatabase : RoomDatabase() {
     abstract fun wardrobe(): WardrobeDao
 
@@ -317,10 +362,24 @@ internal abstract class WardrobeDatabase : RoomDatabase() {
             }
         }
 
+        /** 将所有既有组保留为顶层，成员引用和套装位置沿用原 ID。 */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            /** 增加可空父引用，并将重名约束调整到父级范围。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE wardrobe_group ADD COLUMN parentId INTEGER REFERENCES wardrobe_group(id) ON DELETE RESTRICT")
+                db.execSQL("DROP INDEX index_wardrobe_group_kind_nameKey")
+                db.execSQL("CREATE UNIQUE INDEX index_wardrobe_group_parentId_kind_nameKey ON wardrobe_group (parentId, kind, nameKey)")
+            }
+        }
+
+        /** 以相同的非破坏迁移链打开正式库及有独立文件名的验收库。 */
+        fun create(context: Context, databaseName: String): WardrobeDatabase =
+            Room.databaseBuilder(context.applicationContext, WardrobeDatabase::class.java, databaseName)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+
+        /** 获取应用正式衣柜的数据库单例。 */
         fun open(context: Context): WardrobeDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, WardrobeDatabase::class.java, "wardrobe.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                .build().also { instance = it }
+            instance ?: create(context, "wardrobe.db").also { instance = it }
         }
     }
 }

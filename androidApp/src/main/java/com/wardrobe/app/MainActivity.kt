@@ -180,7 +180,25 @@ class MainActivity : ComponentActivity() {
         override suspend fun groups() = store.groups()
 
         /** 在 Room 中新建或重命名分组，返回持久 ID。 */
-        override suspend fun saveGroup(id: Long?, name: String, kind: GroupKind) = store.saveGroup(id, name, kind)
+        override suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long?) =
+            store.saveGroup(id, name, kind, parentId)
+
+        /** 事务移动指定分支，失败时把可读提示交回共享层。 */
+        override suspend fun moveGroup(id: Long, parentId: Long?) = store.moveGroup(id, parentId)
+
+        /** 只载入指定成员页及该范围的总件数。 */
+        override suspend fun groupMembers(id: Long, directOnly: Boolean, offset: Int, limit: Int) =
+            store.groupMembers(id, directOnly, offset, limit)
+
+        /** 向直接成员选择器提供分支来源。 */
+        override suspend fun groupSources(id: Long) = store.groupSources(id)
+
+        /** 为档案选择器读取该衣物的直接归属。 */
+        override suspend fun garmentGroups(id: Long) = store.garmentGroups(id)
+
+        /** 一次提交衣物跨分组的直接边变化。 */
+        override suspend fun changeGarmentGroups(id: Long, added: Set<Long>, removed: Set<Long>) =
+            store.changeGarmentGroups(id, added, removed)
 
         /** 移除组和成员引用，保留衣物及私有媒体。 */
         override suspend fun deleteGroup(id: Long) = store.deleteGroup(id)

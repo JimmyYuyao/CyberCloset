@@ -7,29 +7,80 @@ import com.wardrobe.shared.catalog.*
 internal class WardrobeStore(internal val db: WardrobeDatabase) {
     private val dao = db.wardrobe()
 
-    /** 读取一致的分组与成员封面快照。 */
+    /** 读取分组目录及去重件数，避免首页加载全部照片。 */
     suspend fun groups(): List<WardrobeGroup> = db.withTransaction {
-        val members = dao.memberCovers().groupBy { it.groupId }
-        dao.groups().map { group ->
-            WardrobeGroup(group.id, group.name, GroupKind.valueOf(group.kind), members[group.id].orEmpty().map {
-                GroupMember(it.garmentId, it.name, it.photoKey?.let(::GarmentPhoto), it.slot)
-            })
+        val rows = dao.groups()
+        val tree = GroupHierarchy(rows)
+        val counts = dao.groupMemberCounts().associate { it.groupId to it.memberCount }
+        rows.map { group ->
+            WardrobeGroup(group.id, group.name, GroupKind.valueOf(group.kind), group.parentId,
+                tree.path(group.id).map { GroupPathPart(it.id, it.name) }, counts[group.id] ?: 0,
+                tree.childCount(group.id), tree.height(group.id))
         }
     }
 
-    /** 新建或重命名分组，同类型不允许规范化后重名。 */
-    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind): Long = db.withTransaction {
+    /** 创建指定父级下的组，或保留父级和类型重命名现有组。 */
+    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long? = null): Long = db.withTransaction {
         val label = name.trim().ifEmpty { throw WardrobeError("请填写分组名称。") }
-        val actualKind = id?.let { requireGroup(it).kind } ?: kind.name
+        val previous = id?.let { requireGroup(it) }
+        val actualKind = previous?.kind ?: kind.name
+        val parent = if (previous == null) parentId else previous.parentId
+        if (previous == null) GroupHierarchy(dao.groups()).requirePlacement(null, parent)
         val key = normalizedName(label)
-        val duplicate = dao.sameGroup(actualKind, key)
+        val duplicate = dao.sameGroup(parent, actualKind, key)
         if (duplicate != null && duplicate != id) throw WardrobeError("已有同名分组。")
-        val row = GroupRow(id ?: 0, label, key, actualKind)
+        val row = GroupRow(id ?: 0, label, key, actualKind, parent)
         if (id == null) dao.addGroup(row) else id.also { dao.updateGroup(row) }
     }
 
-    /** 删除分组及成员关联，外键方向保证单品保留。 */
-    suspend fun deleteGroup(id: Long) = dao.deleteGroup(id)
+    /** 移动分支根节点，保持其稳定 ID、子组和成员映射。 */
+    suspend fun moveGroup(id: Long, parentId: Long?) = db.withTransaction {
+        val row = requireGroup(id)
+        GroupHierarchy(dao.groups()).requirePlacement(id, parentId)
+        val duplicate = dao.sameGroup(parentId, row.kind, row.nameKey)
+        if (duplicate != null && duplicate != id) throw WardrobeError("目标下已有同名分组。")
+        dao.updateGroup(row.copy(parentId = parentId))
+    }
+
+    /** 只有叶节点能删除；外键删除组的直接关联并保留衣物。 */
+    suspend fun deleteGroup(id: Long) = db.withTransaction {
+        requireGroup(id)
+        if (dao.groups().any { it.parentId == id }) throw WardrobeError("请先移动或删除子分组。")
+        dao.deleteGroup(id)
+    }
+
+    /** 按唯一衣物分页，并读取当页封面和所有有效来源。 */
+    suspend fun groupMembers(id: Long, directOnly: Boolean, offset: Int, limit: Int): GroupMemberPage = db.withTransaction {
+        requireGroup(id)
+        val links = scopeLinks(setOf(id)).groupBy { it.garmentId }
+        val visible = if (directOnly) links.filterValues { rows -> rows.any { it.groupId == id } } else links
+        val ids = visible.keys.sortedDescending().drop(offset).take(limit)
+        val covers = ids.chunked(400).flatMap { dao.memberCovers(it) }.associateBy { it.garmentId }
+        GroupMemberPage(ids.map { garmentId ->
+            val cover = covers.getValue(garmentId)
+            val sources = visible.getValue(garmentId)
+            val direct = sources.firstOrNull { it.groupId == id }
+            GroupMember(garmentId, cover.name, cover.photoKey?.let(::GarmentPhoto), direct?.slot.orEmpty(),
+                direct != null, sources.map { it.groupId }.sorted())
+        }, visible.size)
+    }
+
+    /** 读取整个分支的有效来源，供直接成员选择器复用。 */
+    suspend fun groupSources(id: Long): Map<Long, List<Long>> = db.withTransaction {
+        requireGroup(id)
+        scopeLinks(setOf(id)).groupBy({ it.garmentId }, { it.groupId })
+    }
+
+    /** 返回衣物保存的直接归属。 */
+    suspend fun garmentGroups(id: Long): Set<Long> = dao.garmentGroups(id).toSet()
+
+    /** 一次提交跨组差量；失效档案或失效分组拒绝全部变更。 */
+    suspend fun changeGarmentGroups(id: Long, added: Set<Long>, removed: Set<Long>) = db.withTransaction {
+        if (dao.garment(id) == null) throw WardrobeError("这件衣物已删除。")
+        for (groupId in added) requireGroup(groupId)
+        for (groupId in removed - added) dao.removeMember(groupId, id)
+        dao.addMembers(added.map { GroupMemberRow(it, id, "") })
+    }
 
     /** 按差量保存，重复加入不覆盖原有套装位置。 */
     suspend fun changeGroupMembers(id: Long, added: Set<Long>, removed: Set<Long>) = db.withTransaction {
@@ -48,7 +99,7 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
     suspend fun spending(scope: SpendingScope): SpendingSummary = db.withTransaction {
         val ids = when (scope) {
             SpendingScope.All -> null
-            is SpendingScope.Groups -> dao.memberships().filter { it.groupId in scope.ids }.mapTo(mutableSetOf()) { it.garmentId }
+            is SpendingScope.Groups -> scopeLinks(scope.ids).mapTo(mutableSetOf()) { it.garmentId }
             is SpendingScope.Items -> scope.ids
         }
         summarizeSpending(dao.garmentAmounts().filter { ids == null || it.id in ids }.map {
@@ -56,6 +107,20 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
         })
     }
 
+    /** 以索引向下解析所选分支；分批绑定参数并去除重叠的直接边。 */
+    private suspend fun scopeLinks(roots: Set<Long>): List<GroupMemberRow> =
+        roots.chunked(400).flatMap { ids ->
+            val placeholders = ids.joinToString { "?" }
+            dao.scopeMemberships(SimpleSQLiteQuery("""
+                WITH RECURSIVE branch(id) AS (
+                    SELECT id FROM wardrobe_group WHERE id IN ($placeholders)
+                    UNION SELECT g.id FROM wardrobe_group g JOIN branch b ON g.parentId = b.id
+                )
+                SELECT m.* FROM group_member m JOIN branch b ON b.id = m.groupId
+            """.trimIndent(), ids.toTypedArray()))
+        }.distinct()
+
+    /** 返回稳定 ID 对应的分组，删除后提示用户刷新。 */
     private suspend fun requireGroup(id: Long) = dao.group(id) ?: throw WardrobeError("这个分组已不存在。")
 
     /** 首次安装时写入预置目录，随后读取品牌、系列及各自的引用数量。 */
@@ -176,14 +241,71 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
             args.addAll(filter.colors.map { it.name })
         }
         val clause = if (where.isEmpty()) "" else where.joinToString(separator = " AND ", prefix = "WHERE ")
-        val order = when (filter.sort) {
-            CatalogSort.RECENT -> "g.updatedAt DESC, g.id DESC"
-            CatalogSort.PURCHASE -> "g.purchasedOn IS NULL, g.purchasedOn DESC, g.id DESC"
-            CatalogSort.PRICE -> "g.total IS NULL, g.total ASC, g.id ASC"
+        val column = when (filter.sort) {
+            CatalogSort.RECENT -> "g.updatedAt"
+            CatalogSort.PURCHASE -> "g.purchasedOn"
+            CatalogSort.PRICE -> "g.total"
+            CatalogSort.WEAR -> "g.wearCount"
+            else -> null
         }
+        if (column == null || filter.groups.isNotEmpty()) return@withTransaction orderFiltered(filter, clause, args, offset, limit)
+        val direction = if (filter.sortDescending) "DESC" else "ASC"
+        val order = "$column IS NULL, $column $direction, g.id DESC"
         val total = dao.count(SimpleSQLiteQuery("SELECT count(*) FROM garment g $clause", args.toTypedArray()))
         val result = dao.search(SimpleSQLiteQuery("SELECT g.* FROM garment g $clause ORDER BY $order LIMIT ? OFFSET ?", (args + limit + offset).toTypedArray()))
         CatalogPage(result.map { it.toDomain() }, total)
+    }
+
+    /** 排序复杂范围的轻量行，再按稳定顺序加载当前页的完整衣物。 */
+    private suspend fun orderFiltered(filter: CatalogFilter, clause: String, args: List<Any>, offset: Int, limit: Int): CatalogPage {
+        val scopedLinks = filter.groups.takeIf { it.isNotEmpty() }?.let { scopeLinks(it) }
+        val scopedIds = scopedLinks?.mapTo(mutableSetOf()) { it.garmentId }
+        val rows = dao.orderRows(SimpleSQLiteQuery(
+            "SELECT g.id,g.updatedAt,g.purchasedOn,g.total,g.wearCount,g.seriesId FROM garment g $clause",
+            args.toTypedArray()
+        )).filter { scopedIds == null || it.id in scopedIds }
+        val ranksBySeries = if (filter.sort == CatalogSort.SERIES) seriesRanks() else emptyMap()
+        val tree = if (filter.sort == CatalogSort.GROUP) GroupHierarchy(dao.groups()) else null
+        val groupRanks = tree?.pathRanks().orEmpty()
+        val representative = if (tree != null) {
+            (scopedLinks ?: dao.memberships()).groupBy({ it.garmentId }, { it.groupId })
+                .mapValues { (_, groups) -> groups.minBy { groupRanks.getValue(it) } }
+        } else emptyMap()
+        val keyed = rows.map { row ->
+            val key = when (filter.sort) {
+                CatalogSort.RECENT -> row.updatedAt
+                CatalogSort.PURCHASE -> row.purchasedOn?.replace("-", "")?.toLongOrNull()
+                CatalogSort.PRICE -> row.total
+                CatalogSort.WEAR -> row.wearCount
+                CatalogSort.SERIES -> row.seriesId?.let(ranksBySeries::get)?.toLong()
+                CatalogSort.GROUP -> representative[row.id]?.let(groupRanks::get)?.toLong()
+                CatalogSort.COST -> costPerWear(row.total, row.wearCount)
+            }
+            row.id to key
+        }
+        val comparator = compareBy<Pair<Long, Long?>> { it.second == null }.let {
+            (if (filter.sortDescending) it.thenByDescending { row -> row.second } else it.thenBy { row -> row.second })
+                .thenByDescending { row -> row.first }
+        }
+        val ids = keyed.sortedWith(comparator).drop(offset).take(limit).map { it.first }
+        val page = ids.chunked(400).flatMap { dao.garmentPage(it) }.associateBy { it.garment.id }
+        val paths = if (tree == null) emptyMap() else ids.mapNotNull { id ->
+            representative[id]?.let { node -> id to tree.path(node).joinToString(" / ") { it.name } }
+        }.toMap()
+        return CatalogPage(ids.map { page.getValue(it).toDomain() }, rows.size, paths)
+    }
+
+    /** 以系列名、所属品牌及稳定目录 ID 构造当前查询所用的目录名次。 */
+    private suspend fun seriesRanks(): Map<Long, Int> {
+        val directory = dao.brands()
+        val names = directory.associate { it.id to it.name }
+        val collator = wardrobeNameCollator()
+        return directory.filter { it.parentId != null }.sortedWith { a, b ->
+            collator.compare(a.name, b.name).takeIf { it != 0 }
+                ?: collator.compare(names[a.parentId].orEmpty(), names[b.parentId].orEmpty()).takeIf { it != 0 }
+                ?: compareValues(a.parentId, b.parentId).takeIf { it != 0 }
+                ?: a.id.compareTo(b.id)
+        }.mapIndexed { rank, row -> row.id to rank }.toMap()
     }
 
     suspend fun save(item: Garment): Pair<Long, List<GarmentPhoto>> = db.withTransaction {

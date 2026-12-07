@@ -71,8 +71,18 @@ fun parseWearCount(input: String): Long {
     return value.trimStart('0').ifEmpty { "0" }.toLongOrNull() ?: throw WardrobeError("穿着次数过大。")
 }
 
-enum class CatalogSort(val label: String) {
-    RECENT("最近更新"), PURCHASE("购入日期"), PRICE("价格从低到高"),
+/** 衣柜排序字段。缺失值不参与正反方向切换。 */
+enum class CatalogSort(val label: String, val ascending: String, val descending: String, val defaultDescending: Boolean) {
+    RECENT("更新时间", "旧到新", "新到旧", true),
+    PURCHASE("购入日期", "旧到新", "新到旧", true),
+    PRICE("购入价格", "低到高", "高到低", false),
+    WEAR("穿着次数", "少到多", "多到少", true),
+    SERIES("系列（品牌分类）", "正序", "倒序", false),
+    GROUP("分组路径", "正序", "倒序", false),
+    COST("单次穿着成本", "低到高", "高到低", false);
+
+    /** 同时展示字段及实际选中的方向。 */
+    fun caption(desc: Boolean) = "$label · ${if (desc) descending else ascending}"
 }
 
 data class CatalogFilter(
@@ -88,15 +98,20 @@ data class CatalogFilter(
     val brands: Set<Long> = emptySet(),
     /** 单独纳入的系列 ID，与整组品牌取并集。 */
     val series: Set<Long> = emptySet(),
+    /** 选择的分组或套装 ID，各节点涵盖后代。 */
+    val groups: Set<Long> = emptySet(),
+    /** 排序方向，未显式指定时使用字段惯用方向。 */
+    val sortDescending: Boolean = sort.defaultDescending,
 ) {
     val activeFacets: Int get() = listOf(
         brands.isNotEmpty() || series.isNotEmpty(),
         categories.isNotEmpty(), dateFrom != null || dateTo != null,
-        priceFrom != null || priceTo != null, colors.isNotEmpty(),
+        priceFrom != null || priceTo != null, colors.isNotEmpty(), groups.isNotEmpty(),
     ).count { it }
 }
 
-data class CatalogPage(val items: List<Garment>, val total: Int)
+/** 衣柜的一页结果；分组排序时携带当页用于排序的代表路径。 */
+data class CatalogPage(val items: List<Garment>, val total: Int, val groupPaths: Map<Long, String> = emptyMap())
 
 data class ColorSuggestion(val colors: List<ClothingColor>, val reliable: Boolean)
 
@@ -134,13 +149,42 @@ interface WardrobeBackend {
     /** 读取直接使用指定种类的衣物数量。 */
     suspend fun categoryCount(id: Long): Int
 
-    /** 读取分组、套装、当前成员和封面；不读取图片内容。 */
+    /** 读取分组目录、完整路径及有效成员数，成员和封面另行分页。 */
     suspend fun groups(): List<WardrobeGroup>
 
-    /** 新建分组或改名，返回稳定 ID；已有 ID 的类型不变。 */
-    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind): Long
+    /**
+     * 新建分组或改名，返回稳定 ID。
+     *
+     * @param id 待改名的分组 ID。为空时新建。
+     * @param name 分组显示名称。同一父级的同类型名称不能重复。
+     * @param kind 新建分组的类型。改名时沿用已保存的类型。
+     * @param parentId 新建分组的父节点 ID。为空时建在顶层，改名时沿用原父级。
+     * @throws WardrobeError 名称、父级或目标分组不符合约束时抛出。
+     */
+    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long? = null): Long
 
-    /** 删除分组及成员关系，保留原有衣物和照片。 */
+    /** 将 [id] 的整个分支移到 [parentId] 下，空父级表示顶层。越界、重名或成环时抛出 [WardrobeError]，回滚写入。 */
+    suspend fun moveGroup(id: Long, parentId: Long?)
+
+    /**
+     * 返回 [id] 的成员当页与去重总数。启用 [directOnly] 时只计入直接加入该节点的衣物。
+     *
+     * @param offset 从零开始跳过的衣物件数。
+     * @param limit 此页最多加载的衣物件数。
+     * @throws WardrobeError 分组不存在时抛出。
+     */
+    suspend fun groupMembers(id: Long, directOnly: Boolean, offset: Int, limit: Int): GroupMemberPage
+
+    /** 读取 [id] 分支的衣物 ID 到直接来源节点 ID 列表。空分支返回空映射，分组不存在时抛出 [WardrobeError]。 */
+    suspend fun groupSources(id: Long): Map<Long, List<Long>>
+
+    /** 按衣物 [id] 读取其直接归属节点 ID。没有直接关联时返回空集合。 */
+    suspend fun garmentGroups(id: Long): Set<Long>
+
+    /** 原子应用衣物 [id] 的新增 [added] 与移除 [removed] 节点 ID。保留未移除关系的搭配位置，衣物或新增节点不存在时抛出 [WardrobeError]。 */
+    suspend fun changeGarmentGroups(id: Long, added: Set<Long>, removed: Set<Long>)
+
+    /** 删除叶节点及其直接成员关系，保留衣物和照片。有子组时拒绝删除。 */
     suspend fun deleteGroup(id: Long)
 
     /** 原子加入或移除成员。已有成员保留搭配位置。 */
@@ -149,7 +193,7 @@ interface WardrobeBackend {
     /** 更新套装成员的搭配位置；空字符串清除位置。 */
     suspend fun updateOutfitSlot(id: Long, garmentId: Long, slot: String)
 
-    /** 读取选定范围的精确金额和明细，重叠分组按衣物去重。 */
+    /** 读取选定范围的精确金额和明细，分组涵盖后代并按衣物去重。 */
     suspend fun spending(scope: SpendingScope): SpendingSummary
 
     /** 启动拍照或系统选图并导入私有副本。用户取消返回空列表，权限不足时抛出可展示的错误。 */

@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CyberCloset · 四级分组与排序原型</title>
+  <style>
+    :root{color-scheme:light;--page:#e9e8dd;--paper:#f7f4e9;--surface:#fffcf4;--text:#232820;--muted:#4d564a;--green:#364e3b;--light:#e3eadb;--line:#858875;--edge:#c0c0ae;--ring:#365b96;--radius:12px}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--page);color:var(--text);font:16px/1.55 "Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif}
+    button,input,select{font:inherit;color:inherit}
+    button,input,select{min-height:48px}
+    button{cursor:pointer;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:8px 12px;overflow-wrap:anywhere}
+    button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
+    button[aria-pressed="true"]{background:var(--light);border:2px solid var(--green);font-weight:650}
+    h1,h2,h3,p{margin:0}
+    h1,h2{font-family:"Songti SC","SimSun",serif}
+    a{color:var(--green);text-underline-offset:3px}
+    .page{margin:auto;max-width:1100px;display:grid;grid-template-columns:minmax(250px,1fr) minmax(320px,460px);align-items:start;gap:clamp(24px,6vw,80px);padding:36px 32px 40px}
+    .aside{display:grid;gap:18px;padding-block:24px}
+    .aside h1{font-size:clamp(28px,4vw,48px);line-height:1.18;letter-spacing:-.02em}
+    .aside p,.aside li{color:var(--muted)}
+    .aside ul{margin:0;padding-inline-start:20px;display:grid;gap:9px}
+    .aside nav{display:flex;gap:8px;flex-wrap:wrap}
+    .phone{background:var(--paper);border:1px solid var(--line);border-radius:22px;min-height:692px;display:flex;flex-direction:column;overflow:clip}
+    .phone header{padding:16px;border-bottom:1px solid var(--edge);background:var(--light);display:grid;gap:8px}
+    .phone h2{font-size:1.65rem;line-height:1.24;overflow-wrap:anywhere}
+    .phone header>button{justify-self:start}
+    .crumbs,.choices,.tools{display:flex;flex-wrap:wrap;gap:8px}
+    .crumbs button{background:transparent}
+    .crumbs [aria-current]{align-self:center;font-weight:650;overflow-wrap:anywhere}
+    .body{padding:16px;display:grid;gap:20px;align-content:start;flex:1}
+    .stack{display:grid;gap:8px}
+    .stack h3,.form-group legend{font-size:1rem;font-weight:700}
+    small,.muted{color:var(--muted);font-size:.875rem;overflow-wrap:anywhere}
+    .row{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;width:100%;padding:10px 12px}
+    .row strong,.row small{display:block;overflow-wrap:anywhere}
+    .row span:first-child{min-width:0}
+    .row .chevron{flex:none;font-size:1.28rem;color:var(--green)}
+    footer{display:grid;gap:8px;padding:12px 16px;background:var(--surface);border-top:1px solid var(--edge)}
+    .primary{color:white;background:var(--green);border-color:var(--green);font-weight:650}
+    .minor{background:transparent}
+    .tag{color:var(--green);font-weight:650}
+    input[type="text"]{width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface)}
+    .check{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px;min-height:52px;cursor:pointer;overflow-wrap:anywhere}
+    .check input{width:20px;height:20px;min-height:initial;flex:none;accent-color:var(--green)}
+    dialog{width:min(400px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper);color:var(--text)}
+    dialog::backdrop{background:#22271e99}
+    dialog form{display:grid;gap:12px}
+    dialog h3{font-family:"Songti SC","SimSun",serif;font-size:1.38rem}
+    .form-group{border:0;margin:0;padding:0;display:grid;gap:8px}
+    .form-group legend{margin-bottom:8px}
+    .notice:not(:empty){padding:8px 12px;background:var(--light);border-radius:8px}
+    @media (prefers-color-scheme:dark){
+      :root{color-scheme:dark;--page:#20251f;--paper:#292f27;--surface:#31392e;--text:#f4f1e4;--muted:#d0d8ca;--green:#d3ead1;--light:#3c4a3a;--line:#a2ad9e;--edge:#667463;--ring:#b5caff}
+      .primary{color:#213222}.row .chevron{color:var(--green)}
+    }
+    @media (max-width:700px){.page{grid-template-columns:minmax(0,1fr);gap:12px;padding:12px 8px 24px}.aside{padding:8px;gap:10px}.aside ul,.aside .doc{display:none}.phone{min-height:0;border-radius:14px}}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="aside" aria-label="原型导航">
+      <h1>四级分组<br>与衣柜排序</h1>
+      <p>CyberCloset 交互原型。操作示例数据，刷新页面可重置。</p>
+      <nav id="demo-nav" aria-label="演示页面"></nav>
+      <ul>
+        <li>打开「夏季 → 办公室 → 轻便」，查看第四层路径。</li>
+        <li>切到「仅直接成员」，比较白衬衫的两种归属。</li>
+        <li>从衣柜打开白衬衫的「所属分组」，或试用七项排序。</li>
+      </ul>
+      <p class="doc"><a href="review-plan.md">查看数据结构和查询设计</a></p>
+    </section>
+    <section id="phone" class="phone" aria-label="Android 界面预览"></section>
+  </main>
+  <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+  <script>
+    const root = document.querySelector('#phone');
+    const modal = document.querySelector('#modal');
+    const nodes = [
+      {id:1,parent:null,name:'通勤'},{id:2,parent:1,name:'夏季'},{id:3,parent:2,name:'办公室'},
+      {id:4,parent:3,name:'轻便'},{id:5,parent:2,name:'雨天'},{id:6,parent:1,name:'周末搭配',outfit:true},
+      {id:7,parent:null,name:'旅行'}
+    ];
+    const garments = [
+      {id:1,name:'白衬衫',brand:'优衣库',series:'AIRism',cost:10000,wear:3,date:'2026-06-01',change:2,groups:[1,4,5]},
+      {id:2,name:'黑色运动鞋',brand:'耐克',series:'Air Max',cost:20000,wear:7,date:'2026-05-10',change:4,groups:[5,6]},
+      {id:3,name:'亚麻托特包',brand:'无印良品',series:null,cost:0,wear:8,date:'2026-05-08',change:1,groups:[7]},
+      {id:4,name:'深蓝风衣',brand:null,series:null,cost:null,wear:0,date:null,change:3,groups:[]},
+    ];
+    const fields = [
+      ['change','更新时间','旧到新','新到旧'],['date','购入日期','旧到新','新到旧'],
+      ['cost','购入价格','低到高','高到低'],['wear','穿着次数','少到多','多到少'],
+      ['series','系列（品牌分类）','正序','倒序'],['group','分组路径','正序','倒序'],
+      ['perWear','单次穿着成本','低到高','高到低']
+    ];
+    const money = cents => cents === null ? '未记录' : '¥' + (cents / 100).toFixed(2);
+    const current = id => nodes.find(node => node.id === id);
+    const children = id => nodes.filter(node => node.parent === id);
+    const trail = node => node ? [...trail(current(node.parent)),node] : [];
+    const path = node => trail(node).map(part => part.name).join(' / ');
+    const branch = id => [id,...children(id).flatMap(node => branch(node.id))];
+    const collator = new Intl.Collator('zh-CN-u-co-pinyin',{numeric:true,sensitivity:'base'});
+    const pathCompare = (a,b) => {
+      const left = trail(a), right = trail(b);
+      for (let index = 0; index < Math.min(left.length,right.length); index++) {
+        const result = collator.compare(left[index].name,right[index].name);
+        if (result) return result;
+      }
+      return left.length - right.length || a.id - b.id;
+    };
+    const groupPaths = garment => garment.groups.map(current).filter(Boolean).sort(pathCompare);
+    let route = 'group', nodeId = 1, directOnly = false, selectedItem = null;
+    let field = fields[0], descending = true, filterGroups = new Set(), notice = '';
+    function el(tag, text, css) {
+      const result = document.createElement(tag);
+      if (text) result.textContent = text;
+      if (css) result.className = css;
+      return result;
+    }
+    function button(label, action, css, pressed) {
+      const result = el('button',label,css);
+      result.type = 'button';
+      if (pressed !== undefined) result.setAttribute('aria-pressed',String(pressed));
+      result.addEventListener('click',action);
+      return result;
+    }
+    function row(label, meta, action) {
+      const result = button('',action,'row');
+      const copy = el('span');
+      copy.append(el('strong',label));
+      if (meta) copy.append(el('small',meta));
+      const arrow = el('span','›','chevron');
+      arrow.setAttribute('aria-hidden','true');
+      result.append(copy,arrow);
+      return result;
+    }
+    function stack(title) {
+      const region = el('section',null,'stack');
+      region.append(el('h3',title));
+      return region;
+    }
+    function open(next,id = null) {
+      route = next; nodeId = id; directOnly = false; notice = ''; render();
+    }
+    function sheet(title) {
+      modal.replaceChildren();
+      const panel = el('form');
+      panel.addEventListener('submit',event => event.preventDefault());
+      const heading = el('h3',title);
+      heading.id = 'dialog-title';
+      panel.append(heading);
+      modal.append(panel);
+      return panel;
+    }
+    function commands(panel,label,save) {
+      const choices = el('div',null,'choices');
+      choices.append(button('取消',() => modal.close(),'minor'),button(label,save,'primary'));
+      panel.append(choices);
+    }
+    function memberCount(id) {
+      const scope = branch(id);
+      return garments.filter(garment => garment.groups.some(group => scope.includes(group))).length;
+    }
+    function groupRow(node) {
+      return row(node.name,[node.outfit ? '套装' : '普通分组',children(node.id).length + ' 个子分组',memberCount(node.id) + ' 件衣物'].join(' · '),() => open('group',node.id));
+    }
+    function drawGroups(body,foot) {
+      const list = stack('顶层分组');
+      children(null).sort(pathCompare).forEach(node => list.append(groupRow(node)));
+      body.append(list);
+      foot.append(button('新建分组',() => nodeForm(null),'primary'));
+    }
+    function drawGroup(body,foot,node) {
+      const childList = stack('子分组');
+      const childNodes = children(node.id).sort(pathCompare);
+      childNodes.forEach(child => childList.append(groupRow(child)));
+      if (childNodes.length) body.append(childList);
+      const scope = directOnly ? [node.id] : branch(node.id);
+      const members = garments.filter(garment => garment.groups.some(id => scope.includes(id)));
+      const list = stack('衣物 · ' + members.length + ' 件');
+      const choices = el('div',null,'choices');
+      choices.append(button('全部成员',() => { directOnly = false; render(); },'',!directOnly),
+                     button('仅直接成员',() => { directOnly = true; render(); },'',directOnly));
+      list.append(choices);
+      if (!members.length) list.append(el('p',directOnly ? '本组还没有直接加入的衣物。' : '还没有衣物。点「选择衣物」开始添加。','muted'));
+      for (const garment of members) {
+        const direct = garment.groups.includes(node.id);
+        const sources = groupPaths(garment).filter(group => group.id !== node.id && scope.includes(group.id));
+        const meta = direct
+          ? (node.outfit && garment.id === 2 ? '直接加入 · 搭配位置 鞋' : '直接加入') + (sources.length ? ' · 另有 ' + sources.length + ' 个来源' : '')
+          : '来自 ' + path(sources[0]);
+        list.append(row(garment.name,meta,() => {
+          const panel = sheet(garment.name + ' · 本分支来源');
+          if (direct) panel.append(el('p','直接加入 ' + path(node),'tag'));
+          for (const source of sources) panel.append(row(path(source),'查看来源分组',() => { modal.close(); open('group',source.id); }));
+          panel.append(button('查看衣物档案',() => { modal.close(); openItem(garment); },'primary'),button('返回',() => modal.close(),'minor'));
+          modal.showModal();
+        }));
+      }
+      body.append(list);
+      foot.append(button('选择衣物',() => chooseMembers(node),'primary'));
+      if (!node.outfit && trail(node).length < 4) foot.append(button('新建子分组',() => nodeForm(node.id),'minor'));
+    }
+    function draftChecks(panel,entries,labelOf,selected) {
+      const input = el('input');
+      input.type = 'text';
+      input.placeholder = '输入关键词';
+      input.setAttribute('aria-label','搜索选项');
+      const list = el('div',null,'stack');
+      const refresh = () => {
+        list.replaceChildren();
+        for (const item of entries.filter(entry => labelOf(entry).toLowerCase().includes(input.value.trim().toLowerCase()))) {
+          const label = el('label',null,'check');
+          const check = el('input');
+          check.type = 'checkbox';
+          check.checked = selected.has(item.id);
+          check.addEventListener('change',() => check.checked ? selected.add(item.id) : selected.delete(item.id));
+          label.append(check,el('span',labelOf(item)));
+          list.append(label);
+        }
+        if (!list.children.length) list.append(el('p','没有匹配的选项。','muted'));
+      };
+      input.addEventListener('input',refresh);
+      panel.append(input,list);
+      refresh();
+    }
+    function chooseMembers(node) {
+      const panel = sheet('选择衣物');
+      panel.append(el('p','直接加入 ' + path(node),'muted'));
+      const selected = new Set(garments.filter(garment => garment.groups.includes(node.id)).map(garment => garment.id));
+      draftChecks(panel,garments,garment => garment.name,selected);
+      commands(panel,'确认',() => {
+        for (const item of garments) {
+          item.groups = item.groups.filter(id => id !== node.id);
+          if (selected.has(item.id)) item.groups.push(node.id);
+        }
+        modal.close(); notice = '已保存成员'; render();
+      });
+      modal.showModal();
+    }
+    function nodeMenu(node) {
+      const panel = sheet('管理「' + node.name + '」');
+      panel.append(button('编辑分组',() => { modal.close(); nodeForm(node.parent,node); }),
+        button('移动分组',() => { modal.close(); moveSheet(node); }),
+        button('删除分组',() => { modal.close(); deleteSheet(node); }),
+        button('返回',() => modal.close(),'minor'));
+      modal.showModal();
+    }
+    function moveSheet(node) {
+      const panel = sheet('移动分组');
+      const scope = branch(node.id);
+      const height = Math.max(...scope.map(id => trail(current(id)).length)) - trail(node).length + 1;
+      const targets = [null,...[...nodes].sort(pathCompare)];
+      const picker = el('select');
+      picker.setAttribute('aria-label','新的上级分组');
+      panel.append(el('p','节点及其子分组会一起移动。','muted'));
+      for (const target of targets) {
+        let unavailable = '';
+        if (target && scope.includes(target.id)) unavailable = '属于当前分支';
+        else if (target?.outfit) unavailable = '套装不能有子分组';
+        else if (trail(target).length + height > 4) unavailable = '超过四层';
+        const option = el('option',(target ? path(target) : '顶层') + (unavailable ? '（' + unavailable + '）' : ''));
+        option.value = target?.id ?? '';
+        option.disabled = Boolean(unavailable);
+        option.selected = (target?.id ?? null) === node.parent;
+        picker.append(option);
+      }
+      const error = el('p',null,'notice'); error.setAttribute('role','alert');
+      panel.append(picker,error);
+      commands(panel,'确认移动',() => {
+        const targetId = picker.value === '' ? null : Number(picker.value);
+        const duplicate = children(targetId).some(other => other.id !== node.id && Boolean(other.outfit) === Boolean(node.outfit) && other.name.toLowerCase() === node.name.toLowerCase());
+        if (duplicate) { error.textContent = '该位置已有同名的同类型分组。'; return; }
+        node.parent = targetId;
+        modal.close(); notice = '已更新分组路径'; render();
+      });
+      modal.showModal();
+    }
+    function deleteSheet(node) {
+      const panel = sheet('删除「' + node.name + '」？');
+      if (children(node.id).length) {
+        panel.append(el('p','这个分组还有子分组。请先移动或删除子分组。'),button('返回',() => modal.close(),'primary'));
+      } else {
+        panel.append(el('p','移除这个分组及它的直接成员关系。衣物、照片和其他分组继续保留。'));
+        commands(panel,'确认删除分组',() => {
+          nodes.splice(nodes.indexOf(node),1);
+          for (const garment of garments) garment.groups = garment.groups.filter(id => id !== node.id);
+          filterGroups.delete(node.id);
+          modal.close(); open(node.parent === null ? 'groups' : 'group',node.parent);
+        });
+      }
+      modal.showModal();
+    }
+    function nodeForm(parent, existing = null) {
+      const panel = sheet(existing ? '编辑分组' : parent === null ? '新建分组' : '新建子分组');
+      const input = el('input'); input.type = 'text'; input.placeholder = '分组名称';
+      input.setAttribute('aria-label','分组名称');
+      if (existing) input.value = existing.name;
+      const kind = el('select');
+      kind.setAttribute('aria-label','分组类型');
+      for (const [id,label] of [['collection','普通分组'],['outfit','套装']]) {
+        const option = el('option',label); option.value = id; kind.append(option);
+      }
+      if (existing) { kind.value = existing.outfit ? 'outfit' : 'collection'; kind.disabled = true; }
+      const error = el('p',null,'notice'); error.setAttribute('role','alert');
+      panel.append(input,kind,error);
+      commands(panel,'保存分组',() => {
+        const name = input.value.trim();
+        const outfit = kind.value === 'outfit';
+        if (!name) { error.textContent = '请填写分组名称。'; return; }
+        if (children(parent).some(node => node.id !== existing?.id && (node.outfit === true) === outfit && node.name.toLowerCase() === name.toLowerCase())) {
+          error.textContent = '此处已有同名的同类型分组。'; return;
+        }
+        const id = existing?.id ?? Math.max(...nodes.map(node => node.id)) + 1;
+        if (existing) existing.name = name;
+        else nodes.push({id,parent,name,outfit});
+        modal.close(); open('group',id);
+      });
+      modal.showModal();
+    }
+    function garmentScope() {
+      return new Set([...filterGroups].flatMap(branch));
+    }
+    function sortKey(item,scope) {
+      if (field[0] === 'group') return groupPaths(item).find(node => !filterGroups.size || scope.has(node.id)) ?? null;
+      if (field[0] === 'perWear') return item.cost !== null && item.wear ? Math.round(item.cost / item.wear) : null;
+      return item[field[0]];
+    }
+    function sortedGarments(scope) {
+      return garments.filter(item => !filterGroups.size || item.groups.some(id => scope.has(id))).sort((a,b) => {
+        const left = sortKey(a,scope), right = sortKey(b,scope);
+        if (left === null || right === null) return (left === null) - (right === null) || b.id - a.id;
+        const compare = field[0] === 'group' ? pathCompare(left,right) :
+          field[0] === 'series' ? collator.compare(left,right) || collator.compare(a.brand,b.brand) :
+          field[0] === 'date' ? left.localeCompare(right) : left - right;
+        return (descending ? -compare : compare) || b.id - a.id;
+      });
+    }
+    function drawCloset(body) {
+      const list = stack('衣物');
+      const controls = el('div',null,'tools');
+      controls.append(button(field[1] + ' · ' + field[descending ? 3 : 2],sortSheet),
+                      button('分组筛选' + (filterGroups.size ? ' · ' + filterGroups.size : ''),filterSheet));
+      const scope = garmentScope();
+      list.append(controls);
+      for (const item of sortedGarments(scope)) {
+        let summary = money(item.cost) + ' · 穿着 ' + item.wear + ' 次';
+        const value = sortKey(item,scope);
+        if (field[0] === 'group') summary = value ? path(value) : '未分组';
+        if (field[0] === 'series') summary = item.series ? item.series + ' · ' + item.brand : '未设置系列';
+        if (field[0] === 'date') summary = item.date ?? '未填购入日期';
+        if (field[0] === 'perWear') summary = value === null ? '成本未知' : money(value) + '/次';
+        list.append(row(item.name,summary,() => openItem(item)));
+      }
+      if (list.children.length === 2) list.append(el('p','没有符合所选分组的衣物。','muted'));
+      body.append(list);
+    }
+    function sortSheet() {
+      const panel = sheet('衣柜排序');
+      const picker = el('select');
+      picker.setAttribute('aria-label','排序字段');
+      for (const data of fields) {
+        const option = el('option',data[1]); option.value = data[0]; option.selected = data === field; picker.append(option);
+      }
+      const direction = el('select');
+      direction.setAttribute('aria-label','排序方向');
+      const fill = () => {
+        const item = fields.find(data => data[0] === picker.value);
+        direction.replaceChildren();
+        for (const [id,label] of [['up',item[2]],['down',item[3]]]) {
+          const option = el('option',label); option.value = id; option.selected = descending === (id === 'down'); direction.append(option);
+        }
+      };
+      picker.addEventListener('change',fill); fill();
+      panel.append(picker,direction);
+      commands(panel,'应用排序',() => {
+        field = fields.find(data => data[0] === picker.value); descending = direction.value === 'down';
+        modal.close(); render();
+      });
+      modal.showModal();
+    }
+    function filterSheet() {
+      const panel = sheet('分组筛选');
+      panel.append(el('p','包含所选分组及其全部子分组，重复衣物只显示一次。','muted'));
+      const selected = new Set(filterGroups);
+      draftChecks(panel,[...nodes].sort(pathCompare),path,selected);
+      commands(panel,'应用筛选',() => { filterGroups = selected; modal.close(); render(); });
+      modal.showModal();
+    }
+    function openItem(item) { selectedItem = item; open('item'); }
+    function drawItem(body,foot) {
+      const list = stack('直接所属分组');
+      for (const node of groupPaths(selectedItem)) list.append(row(path(node),node.outfit ? '套装' : '普通分组',() => open('group',node.id)));
+      if (!selectedItem.groups.length) list.append(el('p','还未直接加入任何分组。','muted'));
+      body.append(list);
+      foot.append(button('所属分组',() => {
+        const panel = sheet('所属分组');
+        panel.append(el('p','可勾选任意层级。上级会自动包含子分组里的衣物。','muted'));
+        const selected = new Set(selectedItem.groups);
+        draftChecks(panel,[...nodes].sort(pathCompare),path,selected);
+        commands(panel,'确认',() => { selectedItem.groups = [...selected]; modal.close(); notice = '已保存所属分组'; render(); });
+        modal.showModal();
+      },'primary'));
+    }
+    function render() {
+      root.replaceChildren();
+      const header = el('header');
+      const body = el('div',null,'body');
+      const foot = el('footer');
+      const node = current(nodeId);
+      const title = route === 'groups' ? '衣物分组' : route === 'closet' ? '我的衣柜' : route === 'item' ? selectedItem.name : node.name;
+      if (node) header.append(button('‹ 返回',() => node.parent === null ? open('groups') : open('group',node.parent),'minor'));
+      if (route === 'item') header.append(button('‹ 返回衣柜',() => open('closet'),'minor'));
+      header.append(el('h2',title));
+      if (node) {
+        const crumbs = el('nav',null,'crumbs'); crumbs.setAttribute('aria-label','分组路径');
+        crumbs.append(button('分组',() => open('groups'),'minor'));
+        for (const segment of trail(node)) {
+          if (segment.id !== node.id) crumbs.append(button(segment.name,() => open('group',segment.id),'minor'));
+          else { const here = el('span',segment.name); here.setAttribute('aria-current','page'); crumbs.append(here); }
+        }
+        const groupTools = el('div',null,'tools');
+        groupTools.append(button('管理分组',() => nodeMenu(node),'minor'));
+        header.append(crumbs,el('p','第 ' + trail(node).length + ' 层 · ' + (node.outfit ? '套装' : '普通分组'),'muted'),groupTools);
+      }
+      if (notice) { const status = el('p',notice,'notice'); status.setAttribute('role','status'); body.append(status); }
+      if (route === 'groups') drawGroups(body,foot);
+      else if (route === 'group') drawGroup(body,foot,node);
+      else if (route === 'closet') drawCloset(body);
+      else drawItem(body,foot);
+      root.append(header,body);
+      if (foot.children.length) root.append(foot);
+    }
+    const demoNav = document.querySelector('#demo-nav');
+    demoNav.append(button('分组预览',() => open('group',1),'primary'),button('衣柜与排序',() => open('closet')));
+    render();
+  </script>
+</body>
+</html>

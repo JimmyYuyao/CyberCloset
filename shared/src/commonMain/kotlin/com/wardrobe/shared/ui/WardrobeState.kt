@@ -19,7 +19,7 @@ import kotlin.coroutines.CoroutineContext
 internal enum class Screen {
     STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY,
     FILTER, FILTER_TYPES, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_DETAIL, BRAND_EDIT, GROUPS, GROUP_DETAIL, GROUP_EDIT, GROUP_SLOT,
-    GARMENT_SELECTION, SPENDING, SPENDING_GROUPS,
+    GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT,
 }
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER }
@@ -48,6 +48,7 @@ internal data class FilterDraft(
     val priceTo: String = "",
     val brandIds: Set<Long> = emptySet(),
     val seriesIds: Set<Long> = emptySet(),
+    val groupIds: Set<Long> = emptySet(),
 ) {
     /** 以整选或细选表达品牌范围，整选同时包括未填写品牌分类的衣物。 */
     fun toggleBrand(item: BrandEntry, children: Set<Long>): FilterDraft = when (val parent = item.parentId) {
@@ -83,7 +84,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private var returnFromEdit = Screen.HOME
     private var returnFromPhoto = Screen.DETAIL
     private var detailPhotoAnchor: Pair<GarmentPhoto?, Int>? = null
-    val collections = WardrobeCollections(backend, pager, scope, ::go, ::execute)
+    val collections = WardrobeCollections(backend, pager, scope, ::go, ::execute, ::groupChanged)
 
     var screen by pager.observable(Screen.STARTUP)
         private set
@@ -147,12 +148,16 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         private set
     var filterTypeInputRevision by pager.observable(0)
         private set
-    var sortMenu by pager.observable(false)
+    var sortDraft by pager.observable(CatalogSort.RECENT)
+        private set
+    var descendingDraft by pager.observable(true)
     var inputProblem by pager.observable<FormProblem?>(null)
         private set
     var expandedEditor by pager.observable(emptySet<EditorSection>())
         private set
     var garments by pager.observable(emptyList<Garment>())
+        private set
+    var garmentGroupPaths by pager.observable(emptyMap<Long, String>())
         private set
     var resultCount by pager.observable(0)
         private set
@@ -440,17 +445,49 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     /** 只清除已应用筛选，保留名称输入和排序。 */
     fun clearSearch() {
-        updateFilter(CatalogFilter(keyword = filter.keyword, sort = filter.sort))
+        updateFilter(CatalogFilter(keyword = filter.keyword, sort = filter.sort, sortDescending = filter.sortDescending))
     }
 
+    /** 打开排序表单，以已经应用的字段和方向作为初始值。 */
+    fun openSort() {
+        sortDraft = filter.sort
+        descendingDraft = filter.sortDescending
+        go(Screen.SORT)
+    }
+
+    /** 切换字段时选择该字段的默认方向。 */
     fun selectSort(sort: CatalogSort) {
-        sortMenu = false
-        if (filter.sort != sort) updateFilter(filter.copy(sort = sort))
+        if (sort != sortDraft) {
+            sortDraft = sort
+            descendingDraft = sort.defaultDescending
+        }
+    }
+
+    /** 一次应用字段和方向，回到结果第一页。 */
+    fun applySort() {
+        go(Screen.HOME)
+        if (filter.sort != sortDraft || filter.sortDescending != descendingDraft) {
+            updateFilter(filter.copy(sort = sortDraft, sortDescending = descendingDraft))
+        }
+    }
+
+    /** 组关系变更后刷新目录排序和当前查询，清除已删除的筛选 ID。 */
+    private fun groupChanged(deletedId: Long?) {
+        if (deletedId != null) {
+            filter = filter.copy(groups = filter.groups - deletedId)
+            filterDraft = filterDraft.copy(groupIds = filterDraft.groupIds - deletedId)
+        }
+        refresh()
+    }
+
+    /** 接收分组选择器确认后的筛选草稿。 */
+    fun setDraftGroups(ids: Set<Long>) {
+        filterDraft = filterDraft.copy(groupIds = ids)
     }
 
     fun filterPage() {
         filterDraft = FilterDraft(filter.categories, filter.colors, filter.dateFrom, filter.dateTo,
-            filter.priceFrom?.let(::moneyInput).orEmpty(), filter.priceTo?.let(::moneyInput).orEmpty(), filter.brands, filter.series)
+            filter.priceFrom?.let(::moneyInput).orEmpty(), filter.priceTo?.let(::moneyInput).orEmpty(), filter.brands, filter.series, filter.groups)
         filterTypeQuery = ""
         filterTypesExpanded = false
         filterOffset = 0f
@@ -501,7 +538,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         checkRange(filterDraft.dateFrom, filterDraft.dateTo, "日期区间")
         inputProblem = null
         filter = filter.copy(categories = filterDraft.categoryIds, dateFrom = filterDraft.dateFrom, dateTo = filterDraft.dateTo,
-            priceFrom = from, priceTo = to, colors = filterDraft.colors, brands = filterDraft.brandIds, series = filterDraft.seriesIds)
+            priceFrom = from, priceTo = to, colors = filterDraft.colors, brands = filterDraft.brandIds, series = filterDraft.seriesIds,
+            groups = filterDraft.groupIds)
         homeOffset = 0f
         go(Screen.HOME)
         refresh()
@@ -534,6 +572,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     private suspend fun readPage(current: CatalogFilter, more: Boolean, keepLoaded: Boolean = false) {
         val page = backend.search(current, if (more) garments.size else 0, if (keepLoaded) maxOf(40, garments.size) else 40)
+        if (current != filter) return
+        garmentGroupPaths = if (more) garmentGroupPaths + page.groupPaths else page.groupPaths
         garments = if (more) (garments + page.items).distinctBy { it.id } else page.items
         resultCount = page.total
     }
@@ -824,14 +864,15 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         if (busy) return
         if (confirmation != null) { confirmation = null; return }
         if (collections.confirmGroupDelete) { collections.cancelGroupDelete(); return }
-        if (sortMenu) { sortMenu = false; return }
+        if (collections.memberMenuItem != null) { collections.showMemberMenu(null); return }
+        if (collections.groupMenu) { collections.showGroupMenu(false); return }
         if (mediaMenu) { closePhotoMenu(); return }
         if (detailMenu) { detailMenu = false; return }
         when (screen) {
             Screen.STARTUP, Screen.HOME -> backend.close()
             Screen.DETAIL -> go(openedFrom)
             Screen.WEAR_COUNT -> go(Screen.DETAIL)
-            Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER -> go(Screen.HOME)
+            Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER, Screen.SORT -> go(Screen.HOME)
             Screen.THEMES -> go(Screen.SETTINGS)
             Screen.BRANDS -> backFromBrands()
             Screen.BRAND_DETAIL -> returnFromBrandDetail()
@@ -844,11 +885,12 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
                 go(categoryEditorOrigin)
             }
             Screen.GROUPS, Screen.SPENDING -> go(Screen.HOME)
-            Screen.GROUP_DETAIL -> go(Screen.GROUPS)
+            Screen.GROUP_DETAIL -> collections.backFromGroup()
+            Screen.GROUP_SOURCES -> collections.closeSources()
             Screen.GROUP_EDIT -> collections.backFromGroupEdit()
             Screen.GROUP_SLOT -> go(Screen.GROUP_DETAIL)
             Screen.GARMENT_SELECTION -> collections.leaveSelection()
-            Screen.SPENDING_GROUPS -> go(Screen.SPENDING)
+            Screen.GROUP_PICKER -> collections.leaveGroupPicker()
             Screen.MOVE_CATEGORY -> {
                 moving = null
                 replacementId = null

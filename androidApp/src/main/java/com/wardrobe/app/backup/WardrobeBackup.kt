@@ -10,10 +10,14 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.wardrobe.app.mediaLock
 import com.wardrobe.app.storage.CategoryRow
+import com.wardrobe.app.storage.GroupHierarchy
+import com.wardrobe.app.storage.GroupRow
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
 import com.wardrobe.app.storage.flattenLegacyCategories
 import com.wardrobe.shared.catalog.normalizedName
+import com.wardrobe.shared.catalog.GROUP_DEPTH_LIMIT
+import com.wardrobe.shared.catalog.WardrobeError
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,7 +79,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         val sourceVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         val files = mediaNames(rows)
         val json = rows.toString().toByteArray(Charsets.UTF_8)
-        val manifest = JSONObject().put("format", "CyberCloset").put("version", 2)
+        val manifest = JSONObject().put("format", "CyberCloset").put("version", 3)
             .put("exportedAt", exportedAt).put("applicationVersion", sourceVersion)
             .put("records", sha256(json.inputStream()))
         val digests = JSONObject()
@@ -141,13 +145,14 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             if (!seen.containsAll(recordFiles)) throw BackupRejected("此文件缺少衣柜备份清单。")
             val manifest = JSONObject(File(stage, "manifest.json").readText())
             val version = manifest.getInt("version")
-            if (manifest.getString("format") != "CyberCloset" || version !in 1..2) {
+            if (manifest.getString("format") != "CyberCloset" || version !in 1..3) {
                 throw BackupRejected("此备份格式或版本不受支持。")
             }
             val records = File(stage, "wardrobe.json")
             if (records.inputStream().use(::sha256) != manifest.getString("records")) throw BackupRejected("衣柜记录的校验失败。")
             val rows = JSONObject(records.readText())
             if (version == 1) upgradeLegacyRecords(rows)
+            if (version == 2) upgradeFlatGroups(rows)
             val files = mediaNames(rows)
             val checks = manifest.getJSONObject("photos")
             if (files.toSet() != checks.keys().asSequence().toSet() ||
@@ -202,6 +207,40 @@ internal class WardrobeBackup(private val context: Context, private val store: W
                 .put("name", row.name).put("nameKey", row.nameKey))
         })
         for (table in groupTables) rows.put(table, JSONArray())
+    }
+
+    /** 校验过摘要的平面组原样迁移到顶层。 */
+    private fun upgradeFlatGroups(rows: JSONObject) {
+        val groups = rows.rows("wardrobe_group")
+        for (index in 0 until groups.length()) {
+            val group = groups.getJSONObject(index)
+            if (group.has("parentId")) throw BackupRejected("旧版备份包含不支持的分组层级。")
+            group.put("parentId", JSONObject.NULL)
+        }
+    }
+
+    /** 先验证每条父链及重名约束，再返回父级优先的恢复顺序。 */
+    private fun orderedGroupRecords(records: List<JSONObject>): List<JSONObject> {
+        val parsed = records.map { row ->
+            val id = row.get("id")
+            val parent = row.get("parentId")
+            if ((id !is Int && id !is Long) || (parent != JSONObject.NULL && parent !is Int && parent !is Long)) {
+                throw BackupRejected("备份的分组编号无效。")
+            }
+            GroupRow((id as Number).toLong(), row.getString("name"), row.getString("nameKey"), row.getString("kind"),
+                (parent as? Number)?.toLong())
+        }
+        if (parsed.any { it.id <= 0 } || parsed.map { it.id }.toSet().size != parsed.size ||
+            parsed.map { Triple(it.parentId, it.kind, it.nameKey) }.toSet().size != parsed.size) {
+            throw BackupRejected("备份包含重复或无效的分组。")
+        }
+        val tree = GroupHierarchy(parsed)
+        val depths = try {
+            parsed.associate { it.id to tree.path(it.id).size }
+        } catch (failure: WardrobeError) {
+            throw BackupRejected(failure.message ?: "备份分组层级无效。")
+        }
+        return records.sortedBy { depths.getValue(it.getLong("id")) }
     }
 
     /** 先完成新照片，再用一个数据库事务切换记录与偏好，旧照片随后清理。 */
@@ -268,6 +307,9 @@ internal class WardrobeBackup(private val context: Context, private val store: W
     private suspend fun replaceRows(db: WardrobeDatabase, rows: JSONObject) = db.withTransaction {
         val sql = db.openHelper.writableDatabase
         for ((name, hierarchical) in tables.reversed()) {
+            if (name == "wardrobe_group") repeat(GROUP_DEPTH_LIMIT - 1) {
+                sql.execSQL("DELETE FROM wardrobe_group WHERE id NOT IN (SELECT parentId FROM wardrobe_group WHERE parentId IS NOT NULL)")
+            }
             if (hierarchical) sql.execSQL("DELETE FROM $name WHERE parentId IS NOT NULL")
             sql.execSQL("DELETE FROM $name")
         }
@@ -280,7 +322,11 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             }
             val data = rows.rows(name)
             val records = (0 until data.length()).map(data::getJSONObject)
-            val ordered = if (hierarchical) records.sortedBy { !it.isNull("parentId") } else records
+            val ordered = when {
+                name == "wardrobe_group" -> orderedGroupRecords(records)
+                hierarchical -> records.sortedBy { !it.isNull("parentId") }
+                else -> records
+            }
             for (row in ordered) {
                 if (row.keys().asSequence().toSet() != schema.keys) throw BackupRejected("备份记录字段不完整。")
                 val values = ContentValues(schema.size)

@@ -115,7 +115,7 @@ class BrandAndBackupTest {
                         size = "M", photos = photos)).first
                     store.updateWearCount(id, WearCountChange.Set(3))
                     val group = store.saveGroup(null, "出行", GroupKind.COLLECTION)
-                    val outfit = store.saveGroup(null, "周末搭配", GroupKind.OUTFIT)
+                    val outfit = store.saveGroup(null, "周末搭配", GroupKind.OUTFIT, group)
                     store.changeGroupMembers(group, setOf(id), emptySet())
                     store.changeGroupMembers(outfit, setOf(id), emptySet())
                     store.updateOutfitSlot(outfit, id, "上衣")
@@ -132,9 +132,9 @@ class BrandAndBackupTest {
                     assertEquals(store.read(id)?.copy(photos = after.photos), after)
                     assertEquals("cute", restored.preference("theme"))
                     assertEquals("2", restored.preference("grid-columns"))
-                    val groups = restored.groups()
-                    assertEquals(listOf(id), groups.first { it.id == group }.members.map { it.garmentId })
-                    assertEquals("上衣", groups.first { it.id == outfit }.members.single().slot)
+                    assertEquals(listOf(id), restored.groupMembers(group, false, 0, 10).items.map { it.garmentId })
+                    assertEquals("上衣", restored.groupMembers(outfit, true, 0, 10).items.single().slot)
+                    assertEquals(group, restored.groups().single { it.id == outfit }.parentId)
                     val total = restored.spending(SpendingScope.Groups(setOf(group, outfit)))
                     assertEquals(1, total.lines.size)
                     assertEquals("¥100.00", total.total)
@@ -156,6 +156,20 @@ class BrandAndBackupTest {
                     val damaged = File(workspace, "invalid.zip").apply { writeText("坏文件") }
                     assertTrue(runCatching { service.prepare(Uri.fromFile(damaged)) }.isFailure)
                     assertEquals(after, restored.read(id))
+                    val cyclic = File(workspace, "cyclic.zip")
+                    rewriteArchive(archive, cyclic, 3) { records ->
+                        records.getJSONArray("wardrobe_group").getJSONObject(0).put("parentId", group)
+                    }
+                    assertTrue(runCatching { service.prepare(Uri.fromFile(cyclic)) }.isFailure)
+                    assertEquals(after, restored.read(id))
+                    val flat = File(workspace, "flat.zip")
+                    rewriteArchive(archive, flat, 2) { records ->
+                        val groups = records.getJSONArray("wardrobe_group")
+                        for (index in 0 until groups.length()) groups.getJSONObject(index).remove("parentId")
+                    }
+                    service.restore(service.prepare(Uri.fromFile(flat)))
+                    assertTrue(restored.groups().all { it.parentId == null })
+                    assertEquals("上衣", restored.groupMembers(outfit, true, 0, 10).items.single().slot)
                     val legacy = File(workspace, "legacy.zip")
                     writeLegacyArchive(archive, legacy)
                     val old = service.prepare(Uri.fromFile(legacy))
@@ -171,20 +185,27 @@ class BrandAndBackupTest {
         }
     }
 
-    private fun writeLegacyArchive(current: File, legacy: File) {
-        ZipFile(current).use { input ->
-            val records = JSONObject(input.getInputStream(input.getEntry("wardrobe.json")).bufferedReader().use { it.readText() })
+    /** 将当前备份转换为缺少分组的早期格式。 */
+    private fun writeLegacyArchive(current: File, legacy: File) =
+        rewriteArchive(current, legacy, 1) { records ->
             records.remove("wardrobe_group")
             records.remove("group_member")
             val categories = records.getJSONArray("category")
             val parent = 10_000L
             for (index in 0 until categories.length()) categories.getJSONObject(index).put("parentId", parent)
             categories.put(JSONObject().put("id", parent).put("parentId", JSONObject.NULL).put("name", "旧分组").put("nameKey", "旧分组"))
+        }
+
+    /** 重写备份记录并计算对应摘要，使测试能抵达关系校验。 */
+    private fun rewriteArchive(current: File, outputFile: File, version: Int, transform: (JSONObject) -> Unit) {
+        ZipFile(current).use { input ->
+            val records = JSONObject(input.getInputStream(input.getEntry("wardrobe.json")).bufferedReader().use { it.readText() })
+            transform(records)
             val json = records.toString().toByteArray(Charsets.UTF_8)
             val checksum = MessageDigest.getInstance("SHA-256").digest(json).joinToString("") { "%02x".format(it) }
             val manifest = JSONObject(input.getInputStream(input.getEntry("manifest.json")).bufferedReader().use { it.readText() })
-                .put("version", 1).put("records", checksum).toString().toByteArray(Charsets.UTF_8)
-            ZipOutputStream(legacy.outputStream()).use { output ->
+                .put("version", version).put("records", checksum).toString().toByteArray(Charsets.UTF_8)
+            ZipOutputStream(outputFile.outputStream()).use { output ->
                 for (entry in input.entries().asSequence()) {
                     output.putNextEntry(ZipEntry(entry.name))
                     when (entry.name) {
