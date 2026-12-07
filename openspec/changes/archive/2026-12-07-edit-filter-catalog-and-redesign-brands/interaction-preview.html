@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CyberCloset · 筛选与品牌</title>
+  <style>
+    :root { color-scheme: light; --paper: #f9f7f2; --outside: #eae6dd; --ink: #242a24; --quiet: #505a51; --line: #d3d6cd; --control: #6f7e72; --green: #294538; --tint: #e5ede4; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--outside); color: var(--ink); font: 1rem/1.5 'Segoe UI', 'Microsoft YaHei UI', sans-serif; }
+    main { max-width: 1280px; padding: clamp(16px, 4vw, 56px); margin: 0 auto; }
+    h1,h2,p { margin: 0; }
+    h1 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.025em; }
+    .shell-title { display: flex; gap: 8px 20px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; margin-bottom: 22px; }
+    .shell-title p, figcaption { color: var(--quiet); font-size: .875rem; }
+    .screens { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 322px), 1fr)); gap: 24px; }
+    figure { margin: 0; min-width: 0; display: flex; flex-direction: column; }
+    figcaption { margin: 10px 8px 0; }
+    .device { flex: 1; min-height: 620px; display: flex; flex-direction: column; border: 1px solid #b5baaf; border-radius: 24px; background: var(--paper); box-shadow: 0 13px 30px rgba(45,50,38,.07); padding: 12px 16px; }
+    .top { display: flex; align-items: center; gap: 8px; min-height: 56px; }
+    .top h2 { font-size: 1.25rem; }
+    .back { width: 48px; min-height: 48px; margin-left: -8px; display: grid; place-items: center; font-size: 1.625rem; color: var(--green); }
+    .content { flex: 1; padding: 6px 0 12px; }
+    .section { padding: 13px 0; border-bottom: 1px solid var(--line); }
+    .line { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    .action { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; color: var(--green); font-weight: 650; }
+    .find { display: flex; align-items: center; margin: 9px 0 12px; min-height: 48px; gap: 10px; padding: 9px 12px; background: #fff; border: 1px solid var(--control); border-radius: 10px; color: var(--quiet); font-size: .875rem; }
+    .find svg { flex: none; width: 17px; height: 17px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip { display: inline-flex; align-items: center; min-height: 48px; border: 1px solid var(--control); border-radius: 10px; padding: 5px 12px; font-size: .9375rem; }
+    .chip.selected { background: var(--tint); border-color: var(--green); color: var(--green); font-weight: 650; }
+    .index { margin-top: 18px; color: var(--quiet); font: 600 .875rem/1.6 Georgia, serif; }
+    .brand { display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 0; }
+    .brand-info { display: flex; flex: 1; gap: 10px; align-items: center; min-width: 0; min-height: 48px; }
+    .tag { position: relative; flex: none; display: grid; place-items: center; width: 43px; height: 47px; border-radius: 8px 8px 8px 2px; background: var(--tint); color: var(--green); border-left: 2px solid var(--control); font: 600 1.15rem/1 Georgia, 'Microsoft YaHei UI', serif; }
+    .tag::before { content: ''; position: absolute; inset: 4px; border: 1px dashed #9da99b; border-radius: 4px; }
+    .quiet { font-size: .8125rem; color: var(--quiet); }
+    .check { display: flex; align-items: center; gap: 6px; flex: none; padding-left: 9px; min-width: 65px; min-height: 48px; border-left: 1px solid var(--line); color: var(--green); font-size: .8125rem; }
+    .check i { display: grid; place-items: center; width: 18px; height: 18px; font: 700 .8125rem/1 system-ui; border: 1px solid var(--control); border-radius: 3px; font-style: normal; }
+    .check.on i { background: var(--green); color: #fff; border-color: var(--green); }
+    .brand-title { display: flex; align-items: center; gap: 12px; padding: 11px 0 4px; }
+    .brand-title .tag { width: 55px; height: 62px; font-size: 1.5rem; }
+    .brand-title h2 { font-size: 1.75rem; font-weight: 650; overflow-wrap: anywhere; }
+    .brand-name { display: block; overflow-wrap: anywhere; }
+    .class-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; min-height: 58px; border-bottom: 1px solid var(--line); }
+    .foot { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+    .primary { display: grid; place-items: center; border-radius: 10px; padding: 9px 13px; min-height: 48px; background: var(--green); color: #fff; flex: 1; text-align: center; font-weight: 650; }
+    @media (max-width: 360px) { .device { padding-inline: 13px; } .check { min-width: 59px; padding-left: 6px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header class="shell-title"><h1>CyberCloset · 筛选与品牌</h1><p>交互审阅 · 示例数据</p></header>
+  <div class="screens">
+    <figure>
+      <section class="device" aria-label="衣物种类筛选预览">
+        <div class="top"><span class="back" aria-hidden="true">‹</span><h2>筛选</h2></div>
+        <div class="content">
+          <div class="section">
+            <div class="line"><strong>衣物种类</strong><span class="action">编辑种类</span></div>
+            <div class="chips"><span class="chip selected">✓ 羊毛衫</span></div>
+            <div class="find"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg> 查找种类</div>
+            <div class="chips"><span class="chip">衬衣</span><span class="chip">短裙</span><span class="chip">运动鞋</span></div>
+          </div>
+          <div class="section"><div class="line"><strong>品牌</strong><span class="action">选择品牌 ›</span></div><p class="quiet">整选 1 个品牌，细选 1 个分类</p></div>
+          <div class="section"><strong>购入价格</strong><p class="quiet">不限</p></div>
+        </div>
+        <div class="foot"><span class="action">重置筛选</span><span class="primary">应用筛选</span></div>
+      </section>
+      <figcaption>从筛选直接编辑种类。已选名称随改名更新。</figcaption>
+    </figure>
+    <figure>
+      <section class="device" aria-label="品牌筛选目录预览">
+        <div class="top"><span class="back" aria-hidden="true">‹</span><h2>选择品牌</h2></div>
+        <div class="content">
+          <div class="find"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg> 搜索名称、拼音或首字母</div>
+          <div class="index">M</div>
+          <div class="brand"><div class="brand-info"><span class="tag" aria-hidden="true">M</span><div><strong class="brand-name">MUJI</strong><p class="quiet">1 个分类 · 3 件衣物</p></div></div><span class="check"><i></i>整选</span></div>
+          <div class="index">N</div>
+          <div class="brand"><div class="brand-info"><span class="tag" aria-hidden="true">N</span><div><strong class="brand-name">耐克</strong><p class="quiet">2 个分类 · 5 件衣物</p></div></div><span class="check on"><i aria-hidden="true">✓</i>全部</span></div>
+          <div class="index">Y</div>
+          <div class="brand"><div class="brand-info"><span class="tag" aria-hidden="true">优</span><div><strong class="brand-name">优衣库</strong><p class="quiet">已选 1 个分类 · 8 件衣物</p></div></div><span class="check on"><i aria-hidden="true">−</i>部分</span></div>
+        </div>
+        <div class="foot"><span class="primary">完成</span></div>
+      </section>
+      <figcaption>点品牌名查看专页，用右侧复选区整选。</figcaption>
+    </figure>
+    <figure>
+      <section class="device" aria-label="单品牌筛选详情预览">
+        <div class="top"><span class="back" aria-hidden="true">‹</span><h2>品牌详情</h2></div>
+        <div class="content">
+          <div class="brand-title"><span class="tag" aria-hidden="true">优</span><div><h2>优衣库</h2><p class="quiet">UNIQLO · 8 件衣物</p></div></div>
+          <div class="section line"><strong>品牌资料</strong><span class="action">编辑品牌</span></div>
+          <div class="section">
+            <div class="line"><strong>品牌分类</strong><span class="action">管理分类</span></div>
+            <div class="class-row"><span>品牌全部衣物</span><span class="check"><i></i>未选</span></div>
+            <div class="class-row"><span>通勤</span><span class="check on"><i aria-hidden="true">✓</i>已选</span></div>
+            <div class="class-row"><span>AIRism</span><span class="check"><i></i>未选</span></div>
+          </div>
+        </div>
+        <div class="foot"><span class="primary">完成 · 已选 1 个分类</span></div>
+      </section>
+      <figcaption>在所属品牌下勾选分类，也可直接编辑品牌资料。</figcaption>
+    </figure>
+  </div>
+</main>
+</body>
+</html>

@@ -7,6 +7,57 @@ import com.wardrobe.shared.catalog.*
 internal class WardrobeStore(internal val db: WardrobeDatabase) {
     private val dao = db.wardrobe()
 
+    /** 读取一致的分组与成员封面快照。 */
+    suspend fun groups(): List<WardrobeGroup> = db.withTransaction {
+        val members = dao.memberCovers().groupBy { it.groupId }
+        dao.groups().map { group ->
+            WardrobeGroup(group.id, group.name, GroupKind.valueOf(group.kind), members[group.id].orEmpty().map {
+                GroupMember(it.garmentId, it.name, it.photoKey?.let(::GarmentPhoto), it.slot)
+            })
+        }
+    }
+
+    /** 新建或重命名分组，同类型不允许规范化后重名。 */
+    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind): Long = db.withTransaction {
+        val label = name.trim().ifEmpty { throw WardrobeError("请填写分组名称。") }
+        val actualKind = id?.let { requireGroup(it).kind } ?: kind.name
+        val key = normalizedName(label)
+        val duplicate = dao.sameGroup(actualKind, key)
+        if (duplicate != null && duplicate != id) throw WardrobeError("已有同名分组。")
+        val row = GroupRow(id ?: 0, label, key, actualKind)
+        if (id == null) dao.addGroup(row) else id.also { dao.updateGroup(row) }
+    }
+
+    /** 删除分组及成员关联，外键方向保证单品保留。 */
+    suspend fun deleteGroup(id: Long) = dao.deleteGroup(id)
+
+    /** 按差量保存，重复加入不覆盖原有套装位置。 */
+    suspend fun changeGroupMembers(id: Long, added: Set<Long>, removed: Set<Long>) = db.withTransaction {
+        requireGroup(id)
+        for (garment in removed - added) dao.removeMember(id, garment)
+        dao.addMembers(added.map { GroupMemberRow(id, it, "") })
+    }
+
+    /** 只允许套装中的现有成员保存搭配位置。 */
+    suspend fun updateOutfitSlot(id: Long, garmentId: Long, slot: String) = db.withTransaction {
+        if (requireGroup(id).kind != GroupKind.OUTFIT.name) throw WardrobeError("只有套装可设置搭配位置。")
+        if (dao.updateSlot(id, garmentId, slot.trim()) != 1) throw WardrobeError("这件衣物已移出套装。")
+    }
+
+    /** 从同一快照确定范围与金额，完整读取所有匹配档案。 */
+    suspend fun spending(scope: SpendingScope): SpendingSummary = db.withTransaction {
+        val ids = when (scope) {
+            SpendingScope.All -> null
+            is SpendingScope.Groups -> dao.memberships().filter { it.groupId in scope.ids }.mapTo(mutableSetOf()) { it.garmentId }
+            is SpendingScope.Items -> scope.ids
+        }
+        summarizeSpending(dao.garmentAmounts().filter { ids == null || it.id in ids }.map {
+            SpendingLine(it.id, it.name, Price(PriceMode.valueOf(it.priceMode), it.full, it.deposit, it.balance))
+        })
+    }
+
+    private suspend fun requireGroup(id: Long) = dao.group(id) ?: throw WardrobeError("这个分组已不存在。")
+
     /** 首次安装时写入预置目录，随后读取品牌、系列及各自的引用数量。 */
     suspend fun brands(): List<BrandEntry> = db.withTransaction {
         if (!dao.hasMarker("brand-seed")) {
@@ -21,7 +72,7 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
     /** 新建或改名并返回条目编号，现有系列保留所属品牌。 */
     suspend fun saveBrand(id: Long?, parentId: Long?, name: String, alias: String, spelling: String): Long =
         db.withTransaction {
-            val original = id?.let { dao.brand(it) ?: throw WardrobeError("此品牌或系列已不存在。") }
+            val original = id?.let { dao.brand(it) ?: throw WardrobeError("此品牌或品牌分类已不存在。") }
             val parent = if (original == null) parentId else original.parentId
             if (parent != null && dao.brand(parent)?.let { it.parentId == null } != true) throw WardrobeError("请选择有效品牌。")
             val row = brandRow(id ?: 0, parent, name, alias, spelling)
@@ -32,7 +83,7 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
 
     /** 删除无子系列且没有关联衣物的条目，其余情况返回可展示的原因。 */
     suspend fun deleteBrand(id: Long) = db.withTransaction {
-        if (dao.brands().any { it.parentId == id }) throw WardrobeError("请先处理该品牌下的系列。")
+        if (dao.brands().any { it.parentId == id }) throw WardrobeError("请先处理该品牌下的分类。")
         if (dao.brandUses(id) > 0) throw WardrobeError("请先调整引用此条目的衣物。")
         dao.deleteBrand(id)
     }
@@ -60,33 +111,30 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
 
     suspend fun categories(): List<Category> = db.withTransaction {
         if (!dao.seeded()) {
-            for ((name, children) in defaultCategories) {
-                val root = dao.addCategory(CategoryRow(parentId = null, name = name, nameKey = normalizedName(name)))
-                for (child in children) dao.addCategory(CategoryRow(parentId = root, name = child, nameKey = normalizedName(child)))
+            for (name in defaultCategories) {
+                dao.addCategory(CategoryRow(parentId = null, name = name, nameKey = normalizedName(name)))
             }
             dao.markSeeded(CatalogMetadata("category-seed"))
         }
-        dao.categories().map { Category(it.id, it.parentId, it.name) }
+        dao.categories().map { Category(it.id, it.name) }
     }
 
-    suspend fun saveCategory(id: Long?, parentId: Long?, name: String): Long = db.withTransaction {
-        val value = name.trim().ifEmpty { throw WardrobeError("请填写分类名称。") }
+    /** 在单层目录新增或改名，保留已有种类 ID。 */
+    suspend fun saveCategory(id: Long?, name: String): Long = db.withTransaction {
+        val value = name.trim().ifEmpty { throw WardrobeError("请填写种类名称。") }
         val key = normalizedName(value)
-        val original = id?.let { dao.category(it) ?: throw WardrobeError("该分类已删除。") }
-        val parent = if (original == null) parentId else original.parentId
-        if (parent != null && dao.category(parent)?.let { it.parentId == null } != true) throw WardrobeError("请选择有效的一级分组。")
-        val duplicate = dao.sameName(parent, key)
-        if (duplicate != null && duplicate.id != id) throw WardrobeError("该分组已有同名分类。")
-        val row = CategoryRow(id ?: 0, parent, value, key)
+        if (id != null && dao.category(id) == null) throw WardrobeError("该种类已删除。")
+        val duplicate = dao.sameName(key)
+        if (duplicate != null && duplicate.id != id) throw WardrobeError("已有同名种类。")
+        val row = CategoryRow(id ?: 0, null, value, key)
         if (id == null) dao.addCategory(row) else id.also { dao.updateCategory(row) }
     }
 
     suspend fun deleteCategory(id: Long, replacementId: Long?) = db.withTransaction {
         if (dao.category(id) == null) throw WardrobeError("该分类已删除。")
-        if (dao.hasChildren(id)) throw WardrobeError("请先处理此分组下的二级种类。")
         if (dao.categoryCount(id) > 0) {
             val replacement = replacementId?.let { dao.category(it) }
-            if (replacement?.parentId == null || replacement.id == id) throw WardrobeError("请先选择接收衣物的其他种类。")
+            if (replacement == null || replacement.id == id) throw WardrobeError("请先选择接收衣物的其他种类。")
             dao.moveCategory(id, replacement.id)
         }
         dao.deleteCategory(id)
@@ -105,8 +153,7 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
         }
         if (filter.categories.isNotEmpty()) {
             val marks = filter.categories.joinToString { "?" }
-            where += "(g.categoryId IN ($marks) OR g.categoryId IN (SELECT id FROM category WHERE parentId IN ($marks)))"
-            args.addAll(filter.categories)
+            where += "g.categoryId IN ($marks)"
             args.addAll(filter.categories)
         }
         val brandScopes = arrayListOf<String>()
@@ -141,12 +188,12 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
 
     suspend fun save(item: Garment): Pair<Long, List<GarmentPhoto>> = db.withTransaction {
         if (item.name.isBlank()) throw WardrobeError("请填写衣物名称。")
-        if (dao.category(item.categoryId)?.parentId == null) throw WardrobeError("请选择有效的衣物种类。")
+        if (dao.category(item.categoryId) == null) throw WardrobeError("请选择有效的衣物种类。")
         if (item.brandId?.let { dao.brand(it)?.let { brand -> brand.parentId == null } != true } == true) {
             throw WardrobeError("请选择有效品牌。")
         }
         if (item.seriesId?.let { item.brandId == null || dao.brand(it)?.parentId != item.brandId } == true) {
-            throw WardrobeError("该系列不属于所选品牌。")
+            throw WardrobeError("该分类不属于所选品牌。")
         }
         val old = if (item.id == 0L) null else dao.garment(item.id) ?: throw WardrobeError("这件衣物已删除。")
         val now = System.currentTimeMillis()

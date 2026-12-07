@@ -32,7 +32,9 @@ import com.wardrobe.shared.catalog.CatalogFilter
 import com.wardrobe.shared.catalog.Garment
 import com.wardrobe.shared.catalog.GarmentColor
 import com.wardrobe.shared.catalog.GarmentPhoto
+import com.wardrobe.shared.catalog.GroupKind
 import com.wardrobe.shared.catalog.PhotoSource
+import com.wardrobe.shared.catalog.SpendingScope
 import com.wardrobe.shared.catalog.WardrobeBackend
 import com.wardrobe.shared.catalog.WardrobeError
 import com.wardrobe.shared.catalog.WardrobeRegistry
@@ -169,9 +171,29 @@ class MainActivity : ComponentActivity() {
         override suspend fun updateWearCount(id: Long, change: WearCountChange) = store.updateWearCount(id, change)
 
         override suspend fun delete(id: Long) = mediaLock.withLock { eraseFiles(store.delete(id)) }
-        override suspend fun saveCategory(id: Long?, parentId: Long?, name: String) = store.saveCategory(id, parentId, name)
+        /** 按稳定 ID 维护单层衣物种类，空 ID 表示新增。 */
+        override suspend fun saveCategory(id: Long?, name: String) = store.saveCategory(id, name)
         override suspend fun deleteCategory(id: Long, replacementId: Long?) = store.deleteCategory(id, replacementId)
         override suspend fun categoryCount(id: Long) = store.categoryCount(id)
+
+        /** 加载分组与套装快照，成员封面用私有媒体键表示。 */
+        override suspend fun groups() = store.groups()
+
+        /** 在 Room 中新建或重命名分组，返回持久 ID。 */
+        override suspend fun saveGroup(id: Long?, name: String, kind: GroupKind) = store.saveGroup(id, name, kind)
+
+        /** 移除组和成员引用，保留衣物及私有媒体。 */
+        override suspend fun deleteGroup(id: Long) = store.deleteGroup(id)
+
+        /** 委托单个事务应用新增和移除成员的差量。 */
+        override suspend fun changeGroupMembers(id: Long, added: Set<Long>, removed: Set<Long>) =
+            store.changeGroupMembers(id, added, removed)
+
+        /** 保存套装成员位置，由仓储确认分组类型和引用。 */
+        override suspend fun updateOutfitSlot(id: Long, garmentId: Long, slot: String) = store.updateOutfitSlot(id, garmentId, slot)
+
+        /** 在读取快照内汇总所选范围及对应衣物明细。 */
+        override suspend fun spending(scope: SpendingScope) = store.spending(scope)
 
         /** 读取完整品牌树及引用件数。 */
         override suspend fun brands() = store.brands()
