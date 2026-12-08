@@ -19,7 +19,7 @@ import kotlin.coroutines.CoroutineContext
 internal enum class Screen {
     STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY,
     FILTER, FILTER_TYPES, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_DETAIL, BRAND_EDIT, GROUPS, GROUP_DETAIL, GROUP_EDIT, GROUP_SLOT,
-    GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT,
+    GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT, WEAR_CALENDAR, WEAR_EDIT, WEAR_RECORD, WEAR_HISTORY,
 }
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER }
@@ -85,6 +85,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private var returnFromPhoto = Screen.DETAIL
     private var detailPhotoAnchor: Pair<GarmentPhoto?, Int>? = null
     val collections = WardrobeCollections(backend, pager, scope, ::go, ::execute, ::groupChanged)
+    val wear = WardrobeWear(backend, pager, scope, ::go, ::execute, ::wearChanged)
 
     var screen by pager.observable(Screen.STARTUP)
         private set
@@ -581,6 +582,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     fun detail(id: Long) = execute(blocking = true) {
         openedFrom = screen
         selected = backend.read(id) ?: throw WardrobeError("这件衣物已删除。")
+        wear.loadHistory(id)
         pictureIndex = 0
         go(Screen.DETAIL)
     }
@@ -773,6 +775,22 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private suspend fun updateWearCount(id: Long, change: WearCountChange) = wearLock.withLock {
         val value = backend.updateWearCount(id, change)
         selected?.takeIf { it.id == id }?.let { selected = it.copy(wearCount = value) }
+        wear.loadHistory(id)
+        refresh(keepLoaded = true)
+    }
+
+    /** 提交日期记录后更新衣柜排序及已打开档案。 */
+    private suspend fun wearChanged() {
+        selected?.id?.let { id ->
+            selected = backend.read(id)
+            if (selected != null) wear.loadHistory(id)
+        }
+        refresh(keepLoaded = true)
+    }
+
+    /** 在删除来源前明确提示对当天计数的影响。 */
+    fun confirmWearDelete() {
+        confirmation = Confirmation("删除这条记录？", "当天没有其他来源时，会重新计算穿着次数。", "删除记录", wear::delete)
     }
 
     fun photoPage(index: Int) {
@@ -872,6 +890,10 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             Screen.STARTUP, Screen.HOME -> backend.close()
             Screen.DETAIL -> go(openedFrom)
             Screen.WEAR_COUNT -> go(Screen.DETAIL)
+            Screen.WEAR_CALENDAR -> go(Screen.HOME)
+            Screen.WEAR_RECORD -> go(Screen.WEAR_CALENDAR)
+            Screen.WEAR_HISTORY -> go(Screen.DETAIL)
+            Screen.WEAR_EDIT -> leaveDirectoryForm(wear.dirty(), wear::leave)
             Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER, Screen.SORT -> go(Screen.HOME)
             Screen.THEMES -> go(Screen.SETTINGS)
             Screen.BRANDS -> backFromBrands()

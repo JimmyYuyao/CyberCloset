@@ -114,6 +114,10 @@ class BrandAndBackupTest {
                         seriesId = series, notes = "测试备注", price = Price(PriceMode.FULL, full = 10000),
                         size = "M", photos = photos)).first
                     store.updateWearCount(id, WearCountChange.Set(3))
+                    val wear = WearStore(source) { "2026-12-08" }
+                    val dated = com.wardrobe.shared.catalog.WearDraft(java.util.UUID.randomUUID().toString(), "2026-12-07",
+                        com.wardrobe.shared.catalog.WearStatus.WORN, listOf(id), fromUndated = setOf(id))
+                    wear.save(dated)
                     val group = store.saveGroup(null, "出行", GroupKind.COLLECTION)
                     val outfit = store.saveGroup(null, "周末搭配", GroupKind.OUTFIT, group)
                     store.changeGroupMembers(group, setOf(id), emptySet())
@@ -129,6 +133,9 @@ class BrandAndBackupTest {
                     assertEquals(2, pending.summary.groups)
                     service.restore(pending)
                     val after = restored.read(id)!!
+                    val restoredWear = WearStore(target) { "2026-12-08" }
+                    assertEquals(listOf("2026-12-07"), restoredWear.history(id).dates)
+                    assertEquals(2L, restoredWear.history(id).undated)
                     assertEquals(store.read(id)?.copy(photos = after.photos), after)
                     assertEquals("cute", restored.preference("theme"))
                     assertEquals("2", restored.preference("grid-columns"))
@@ -157,11 +164,23 @@ class BrandAndBackupTest {
                     assertTrue(runCatching { service.prepare(Uri.fromFile(damaged)) }.isFailure)
                     assertEquals(after, restored.read(id))
                     val cyclic = File(workspace, "cyclic.zip")
-                    rewriteArchive(archive, cyclic, 3) { records ->
+                    rewriteArchive(archive, cyclic, 4) { records ->
                         records.getJSONArray("wardrobe_group").getJSONObject(0).put("parentId", group)
                     }
                     assertTrue(runCatching { service.prepare(Uri.fromFile(cyclic)) }.isFailure)
                     assertEquals(after, restored.read(id))
+                    val contradictory = File(workspace, "contradictory.zip")
+                    rewriteArchive(archive, contradictory, 4) { it.put("wear_day", org.json.JSONArray()) }
+                    assertTrue(runCatching { service.prepare(Uri.fromFile(contradictory)) }.isFailure)
+                    assertEquals(2L, restoredWear.history(id).undated)
+                    restoredWear.delete(restoredWear.calendar("2026-12-07").entries.single())
+                    assertEquals(3L, restoredWear.history(id).undated)
+                    assertEquals(3L, restored.read(id)?.wearCount)
+                    val previous = File(workspace, "v3.zip")
+                    rewriteArchive(archive, previous, 3) {}
+                    service.restore(service.prepare(Uri.fromFile(previous)))
+                    assertTrue(restoredWear.history(id).dates.isEmpty())
+                    assertEquals(3L, restoredWear.history(id).undated)
                     val flat = File(workspace, "flat.zip")
                     rewriteArchive(archive, flat, 2) { records ->
                         val groups = records.getJSONArray("wardrobe_group")
@@ -200,6 +219,11 @@ class BrandAndBackupTest {
     private fun rewriteArchive(current: File, outputFile: File, version: Int, transform: (JSONObject) -> Unit) {
         ZipFile(current).use { input ->
             val records = JSONObject(input.getInputStream(input.getEntry("wardrobe.json")).bufferedReader().use { it.readText() })
+            if (version < 4) {
+                for (table in listOf("wear_entry", "wear_entry_item", "wear_day")) records.remove(table)
+                val garments = records.getJSONArray("garment")
+                for (index in 0 until garments.length()) garments.getJSONObject(index).remove("undatedWearCount")
+            }
             transform(records)
             val json = records.toString().toByteArray(Charsets.UTF_8)
             val checksum = MessageDigest.getInstance("SHA-256").digest(json).joinToString("") { "%02x".format(it) }

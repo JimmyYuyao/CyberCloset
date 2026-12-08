@@ -322,7 +322,8 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
         val row = GarmentRow(item.id, item.categoryId, item.name.trim(), normalizedName(item.name), item.purchasedOn,
             item.price.mode.name, item.price.full, item.price.deposit, item.price.balance, item.price.total, item.rating, item.notes,
             old?.garment?.createdAt ?: now, now, item.size?.trim()?.ifEmpty { null },
-            old?.garment?.wearCount ?: 0, item.manualColors, item.brandId, item.seriesId)
+            old?.garment?.wearCount ?: 0, item.manualColors, item.brandId, item.seriesId,
+            old?.garment?.undatedWearCount ?: 0)
         val id = if (old == null) dao.addGarment(row) else {
             if (dao.updateGarment(row) != 1) throw WardrobeError("这件衣物已删除。")
             row.id
@@ -338,11 +339,15 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
             old.toDomain().copy(photos = photos, colors = colors, manualColors = manualColors) to removed
         }
 
+    /** 修正无日期累计并返回总次数，已有日期限定最小值。 */
     suspend fun updateWearCount(id: Long, change: WearCountChange): Long = db.withTransaction {
-        val current = dao.wearCount(id) ?: throw WardrobeError("这件衣物已删除。")
-        change.applyTo(current).also { updated ->
-            if (updated != current) dao.updateWearCount(id, updated)
-        }
+        val row = dao.garment(id)?.garment ?: throw WardrobeError("这件衣物已删除。")
+        val dated = db.wear().dateCount(id)
+        val total = if (change == WearCountChange.Decrement && row.undatedWearCount == 0L) row.wearCount
+            else change.applyTo(row.wearCount)
+        if (total < dated) throw WardrobeError("已有 $dated 个穿着日期。请先更正对应日期记录。")
+        if (total != row.wearCount) dao.updateWearCount(id, total, total - dated)
+        total
     }
 
     private suspend fun writeMedia(

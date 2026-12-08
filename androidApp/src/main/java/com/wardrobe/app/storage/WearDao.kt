@@ -1,0 +1,98 @@
+package com.wardrobe.app.storage
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Update
+
+/** 日历中的一条计划或实穿来源。 */
+@Entity(tableName = "wear_entry", foreignKeys = [
+    ForeignKey(entity = GroupRow::class, parentColumns = ["id"], childColumns = ["outfitId"], onDelete = ForeignKey.SET_NULL),
+], indices = [Index("day", "status"), Index("outfitId")])
+internal data class WearEntryRow(
+    @PrimaryKey val id: String, val day: String, val status: String, val source: String,
+    val outfitId: Long?, val title: String, val createdAt: Long, val revision: Long,
+)
+
+/** 在记录删除前保留衣物名称，原档案删除时清除可跳转的引用。 */
+@Entity(tableName = "wear_entry_item", primaryKeys = ["entryId", "garmentKey"], foreignKeys = [
+    ForeignKey(entity = WearEntryRow::class, parentColumns = ["id"], childColumns = ["entryId"], onDelete = ForeignKey.CASCADE),
+    ForeignKey(entity = GarmentRow::class, parentColumns = ["id"], childColumns = ["garmentId"], onDelete = ForeignKey.SET_NULL),
+], indices = [Index("garmentId", "entryId")])
+internal data class WearItemRow(
+    val entryId: String, val garmentKey: Long, val garmentId: Long?, val name: String, val position: Int,
+)
+
+/** 衣物与自然日的唯一计数，标记该日是否占用了一次无日期累计。 */
+@Entity(tableName = "wear_day", primaryKeys = ["garmentId", "day"], foreignKeys = [
+    ForeignKey(entity = GarmentRow::class, parentColumns = ["id"], childColumns = ["garmentId"], onDelete = ForeignKey.CASCADE),
+], indices = [Index("day")])
+internal data class WearDayRow(val garmentId: Long, val day: String, val fromUndated: Boolean)
+
+/** 日历月视图使用的轻量状态。 */
+internal data class WearMark(val day: String, val status: String)
+
+/** 服务于日历的 Room 接口，多步读写由仓储提供事务边界。 */
+@Dao
+internal interface WearDao {
+    /** 读取指定自然日的来源，已穿优先，同状态按录入时间显示。 */
+    @Query("SELECT * FROM wear_entry WHERE day=:day ORDER BY status DESC, createdAt, id")
+    suspend fun entries(day: String): List<WearEntryRow>
+
+    /** 在指定年月前缀内返回日期与状态，重复状态合并。 */
+    @Query("SELECT DISTINCT day,status FROM wear_entry WHERE day LIKE :pattern")
+    suspend fun marks(pattern: String): List<WearMark>
+
+    /** 按稳定 ID 读取来源，不存在时为空。 */
+    @Query("SELECT * FROM wear_entry WHERE id=:id")
+    suspend fun entry(id: String): WearEntryRow?
+
+    /** 返回保存时的成员顺序。 */
+    @Query("SELECT * FROM wear_entry_item WHERE entryId=:id ORDER BY position")
+    suspend fun items(id: String): List<WearItemRow>
+
+    /** 插入新来源，冲突时终止事务。 */
+    @Insert suspend fun insert(row: WearEntryRow)
+
+    /** 更新已核对版本的来源。 */
+    @Update suspend fun update(row: WearEntryRow)
+
+    /** 删除来源，并由外键移除其成员。 */
+    @Query("DELETE FROM wear_entry WHERE id=:id")
+    suspend fun remove(id: String)
+
+    /** 替换成员清单前清除旧项。 */
+    @Query("DELETE FROM wear_entry_item WHERE entryId=:id")
+    suspend fun clearItems(id: String)
+
+    /** 保存逐件快照，重复键拒绝写入。 */
+    @Insert suspend fun addItems(items: List<WearItemRow>)
+
+    /** 检查另一条已穿来源是否支撑该衣物与日期。 */
+    @Query("""SELECT EXISTS(SELECT 1 FROM wear_entry_item i JOIN wear_entry e ON e.id=i.entryId
+        WHERE i.garmentId=:garment AND e.day=:day AND e.status='WORN' AND e.id<>:excluded)""")
+    suspend fun hasSource(garment: Long, day: String, excluded: String): Boolean
+
+    /** 读取衣物指定日期的去重行。 */
+    @Query("SELECT * FROM wear_day WHERE garmentId=:garment AND day=:day")
+    suspend fun dated(garment: Long, day: String): WearDayRow?
+
+    /** 写入首次出现的已穿日期。 */
+    @Insert suspend fun addDay(row: WearDayRow)
+
+    /** 最后一条来源消失时清除该日期。 */
+    @Query("DELETE FROM wear_day WHERE garmentId=:garment AND day=:day")
+    suspend fun removeDay(garment: Long, day: String)
+
+    /** 按自然日倒序读取日期历史。 */
+    @Query("SELECT day FROM wear_day WHERE garmentId=:garment ORDER BY day DESC")
+    suspend fun dates(garment: Long): List<String>
+
+    /** 返回由唯一日期行汇总的穿着天数。 */
+    @Query("SELECT count(*) FROM wear_day WHERE garmentId=:garment")
+    suspend fun dateCount(garment: Long): Long
+}

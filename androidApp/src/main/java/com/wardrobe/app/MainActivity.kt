@@ -23,6 +23,8 @@ import com.wardrobe.app.media.WardrobeImageAdapter
 import com.wardrobe.app.media.WardrobeFontAdapter
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
+import com.wardrobe.app.storage.WearStore
+import com.wardrobe.app.storage.localWearToday
 import com.wardrobe.app.update.AppUpdateActivity
 import com.wardrobe.app.update.ApkUpdates
 import com.wardrobe.app.backup.WardrobeBackupActivity
@@ -39,6 +41,9 @@ import com.wardrobe.shared.catalog.WardrobeBackend
 import com.wardrobe.shared.catalog.WardrobeError
 import com.wardrobe.shared.catalog.WardrobeRegistry
 import com.wardrobe.shared.catalog.WearCountChange
+import com.wardrobe.shared.catalog.WearDraft
+import com.wardrobe.shared.catalog.WearEntry
+import com.wardrobe.shared.catalog.WearReceipt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -147,6 +152,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class AndroidWardrobeBackend(private val store: WardrobeStore, private val files: PhotoFiles) : WardrobeBackend {
+        private val wear = WearStore(store.db)
+
+        /** 读取 Android 当前本地自然日。 */
+        override fun wearToday() = localWearToday()
+
+        /** 生成可重试的新建标识。 */
+        override fun newWearId() = UUID.randomUUID().toString()
+
+        /** 将月历和所选日查询转到 Room。 */
+        override suspend fun wearCalendar(day: String) = wear.calendar(day)
+
+        /** 读取指定衣物的真实日期。 */
+        override suspend fun wearHistory(id: Long) = wear.history(id)
+
+        /** 读取当前快照的计数预览。 */
+        override suspend fun previewWear(draft: WearDraft) = wear.preview(draft)
+
+        /** 由 Room 原子保存一条来源。 */
+        override suspend fun saveWear(draft: WearDraft) = wear.save(draft)
+
+        /** 删除匹配版本的来源。 */
+        override suspend fun deleteWear(entry: WearEntry) = wear.delete(entry)
+
+        /** 撤销当前保存回执。 */
+        override suspend fun undoWear(receipt: WearReceipt) = wear.undo(receipt)
         private val preferences = getSharedPreferences("wardrobe-appearance", MODE_PRIVATE)
 
         override suspend fun categories() = store.categories()

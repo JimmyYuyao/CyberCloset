@@ -137,6 +137,30 @@ interface WardrobeBackend {
     /** 以持久化的最新次数执行一条命令，成功时返回新次数。 */
     suspend fun updateWearCount(id: Long, change: WearCountChange): Long
 
+    /** 读取设备当前时区的公历自然日，格式为 yyyy-MM-dd。 */
+    fun wearToday(): String
+
+    /** 为一次新建草稿生成稳定 ID。重试时调用方沿用旧 ID。 */
+    fun newWearId(): String
+
+    /** 返回所选日条目及当月状态标记。 */
+    suspend fun wearCalendar(day: String): WearCalendarPage
+
+    /** 返回衣物当前无日期累计和已穿日期。衣物不存在时抛出可显示的错误。 */
+    suspend fun wearHistory(id: Long): WearHistory
+
+    /** 用保存前的实际引用计算草稿对每件衣物的影响，不写入存储。 */
+    suspend fun previewWear(draft: WearDraft): Map<Long, WearEffect>
+
+    /** 原子新建或更正草稿，版本冲突及校验失败时保持原始记录。 */
+    suspend fun saveWear(draft: WearDraft): WearReceipt
+
+    /** 删除匹配版本的记录并重算相关计数。 */
+    suspend fun deleteWear(entry: WearEntry)
+
+    /** 撤销匹配版本的已穿保存，恢复原计划及原成员，或移除本次新建。 */
+    suspend fun undoWear(receipt: WearReceipt)
+
     /** 删除应用内档案及其媒体引用，不删除相册中的源文件。 */
     suspend fun delete(id: Long)
 

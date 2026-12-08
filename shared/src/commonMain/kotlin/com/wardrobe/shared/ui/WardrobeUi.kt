@@ -51,6 +51,10 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.PHOTO }) { photoViewer() }
             vif({ state.screen == Screen.ALBUM }) { album() }
             vif({ state.screen == Screen.WEAR_COUNT }) { wearEditor() }
+            vif({ state.screen == Screen.WEAR_CALENDAR }) { wearCalendar() }
+            vif({ state.screen == Screen.WEAR_EDIT }) { wearDraft() }
+            vif({ state.screen == Screen.WEAR_RECORD }) { wearRecord() }
+            vif({ state.screen == Screen.WEAR_HISTORY }) { wearHistory() }
             vif({ state.screen == Screen.BRANDS }) { brands() }
             vif({ state.screen == Screen.BRAND_DETAIL }) { brandDetail() }
             vif({ state.screen == Screen.BRAND_EDIT }) { brandEditor() }
@@ -487,7 +491,19 @@ internal class WardrobeUi(
                 }
             }
         }
-        footer({ "选择衣物" }) { collection.chooseItems(SelectFor.MEMBERS) }
+        vif({ collection.currentGroup?.kind == GroupKind.OUTFIT }) {
+            View {
+                attr { flexDirectionColumn(); padding(12f); backgroundColor(Color(state.theme.card)) }
+                action({ "记穿" }, primary = true, fullWidth = true) {
+                    collection.currentGroup?.let { state.wear.start(Screen.GROUP_DETAIL, outfit = it) }
+                }
+                space(6f)
+                action({ "选择衣物" }, fullWidth = true) { collection.chooseItems(SelectFor.MEMBERS) }
+            }
+        }
+        vif({ collection.currentGroup?.kind != GroupKind.OUTFIT }) {
+            footer({ "选择衣物" }) { collection.chooseItems(SelectFor.MEMBERS) }
+        }
     }
 
     /** 由固定的纵向容器承载分组滚动主体，避免同屏换组时复用旧列表高度。 */
@@ -849,6 +865,8 @@ internal class WardrobeUi(
                 action({ "分组" }) { state.collections.openGroups() }
                 action({ "购入统计" }) { state.collections.openSpending() }
             }
+            action({ "穿搭日历" }, fullWidth = true) { state.wear.open() }
+            space(10f)
             View {
                 attr { flexDirectionRow(); alignItemsCenter(); marginBottom(8f) }
                 View {
@@ -1080,12 +1098,17 @@ internal class WardrobeUi(
                 field("尺码", item.size ?: "未填写")
                 label({ "穿着次数" }, 14f, bold = true, muted = true)
                 label({ "${state.selected?.wearCount ?: 0} 次" }, 23f, bold = true)
+                label({ "无日期累计 ${state.wear.history.undated} 次 · 已记日期 ${state.wear.history.dates.size} 天" }, 14f, muted = true)
                 label({ "单次穿着成本 · ${wearCostLabel(state.selected?.price?.total, state.selected?.wearCount ?: 0)}" }, 16f)
                 space(6f)
                 row {
                     action({ "＋1" }) { state.changeWearCount(WearCountChange.Increment) }
                     action({ "−1" }) { state.changeWearCount(WearCountChange.Decrement) }
                     action({ "输入次数" }) { state.openWearEditor() }
+                }
+                row {
+                    action({ "记穿" }) { state.selected?.let { state.wear.start(Screen.DETAIL, item = it) } }
+                    action({ "穿着历史" }) { state.go(Screen.WEAR_HISTORY) }
                 }
             }
             panel {
@@ -1207,6 +1230,245 @@ internal class WardrobeUi(
     }
 
     /** 使用独立输入页设置次数，校验失败保留已输入的文本。 */
+    /** 日历以可达日期为主，较窄窗口使用五日条和系统日期选择器。 */
+    private fun ViewContainer<*, *>.wearCalendar() {
+        val wear = state.wear
+        groupHeader({ "穿搭日历" })
+        scrolled {
+            space(12f)
+            error()
+            row {
+                action({ "上个月" }) { wear.month(-1) }
+                action({ "今天" }) { wear.open() }
+                action({ "下个月" }) { wear.month(1) }
+            }
+            label({ "${wear.day.take(4)}年${wear.day.substring(5, 7).toInt()}月" }, 22f, heading = true)
+            space(8f)
+            if (viewport() >= 418f && fontScale <= 1.3f) {
+                View {
+                    attr { flexDirectionRow() }
+                    "一二三四五六日".forEach { weekday ->
+                        View {
+                            attr { width((viewport() - 32f) / 7f); alignItemsCenter() }
+                            label({ weekday.toString() }, 12f, muted = true)
+                        }
+                    }
+                }
+                each({ wearMonthRows(wear.day) }) { dates -> wearDays(dates, 7) }
+            } else {
+                each({ listOf((-2..2).map { stepWearDay(wear.day, it) }.distinct()) }) { dates -> wearDays(dates, 5) }
+            }
+            space(16f)
+            label({ wear.day + if (wear.day == wear.today()) " · 今天" else "" }, 20f, heading = true)
+            space(7f)
+            action({ "选择日期" }, fullWidth = true) { wear.chooseDay() }
+            space(12f)
+            vif({ wear.page.entries.isEmpty() }) { label({ "这一天还没有穿搭记录。" }, 15f, muted = true) }
+            each({ wear.page.entries }) { entry ->
+                wearRow(entry.title, entry.items.firstOrNull()?.cover,
+                    { "${if (entry.status == WearStatus.WORN) "已穿" else "计划"} · ${entry.items.size} 件衣物" },
+                    { "›" }) { wear.inspect(entry) }
+            }
+        }
+        vif({ wear.notice.isNotEmpty() }) {
+            View {
+                attr { paddingLeft(16f); paddingRight(16f); paddingTop(8f); backgroundColor(Color(state.theme.card)) }
+                row {
+                    label({ wear.notice }, 14f, bold = true)
+                    vif({ wear.receipt != null }) { action({ "撤销" }, strongBorder = true) { wear.undo() } }
+                }
+            }
+        }
+        footer({ if (wear.day < wear.today()) "补记穿着" else if (wear.day > wear.today()) "安排穿搭" else "记穿" }) {
+            wear.start(Screen.WEAR_CALENDAR)
+        }
+    }
+
+    /** 每个日期拥有独立触控区域，空格只用于对齐星期。 */
+    private fun ViewContainer<*, *>.wearDays(dates: List<String>, columns: Int) = View {
+        attr { flexDirectionRow(); marginBottom(7f) }
+        val step = (viewport() - 32f) / columns
+        for (date in dates) {
+            View {
+                attr { width(step); paddingLeft(3f); paddingRight(3f) }
+                if (date.isNotEmpty()) View {
+                    val wear = state.wear
+                    val status = { wear.page.marks[date].orEmpty() }
+                    attr {
+                        minHeight(48f); allCenter(); flexDirectionColumn()
+                        backgroundColor(Color(if (wear.day == date) state.theme.accent else state.theme.card))
+                        borderRadius(state.theme.radius)
+                        border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge)))
+                        accessibility(date + when {
+                            WearStatus.WORN in status() -> " · 已穿"
+                            WearStatus.PLANNED in status() -> " · 计划"
+                            else -> ""
+                        })
+                    }
+                    Text {
+                        attr {
+                            text(date.takeLast(2).toInt().toString()); fontSize(14f * fontScale, false)
+                            useDpFontSizeDim(); color(Color(if (wear.day == date) 0xFFFFFFFF else state.theme.text))
+                        }
+                    }
+                    vif({ status().isNotEmpty() }) {
+                        Text {
+                            attr {
+                                text(if (WearStatus.WORN in status()) "已穿" else "计划")
+                                fontSize(10f * fontScale, false); useDpFontSizeDim()
+                                color(Color(if (wear.day == date) 0xFFFFFFFF else state.theme.muted))
+                            }
+                        }
+                    }
+                    event { click { wear.open(date) } }
+                }
+            }
+        }
+    }
+
+    /** 卡片内共用原衣物封面，选择和打开操作均由整行承载。 */
+    private fun ViewContainer<*, *>.wearRow(
+        name: String, cover: GarmentPhoto?, subtitle: () -> String, marker: () -> String, open: (() -> Unit)?,
+    ) = View {
+        attr {
+            flexDirectionRow(); alignItemsCenter(); padding(12f); marginBottom(10f)
+            borderRadius(state.theme.radius + 4f); backgroundColor(Color(state.theme.card))
+            border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge)))
+            accessibility("$name · ${subtitle()}" + if (marker() == "✓") " · 已选" else "")
+        }
+        View {
+            attr { size(52f, 58f); marginRight(12f); overflow(true); borderRadius(state.theme.radius) }
+            if (cover != null) photo({ cover }, 58f, true, { "$name 的封面" })
+            else Image {
+                attr { absolutePosition(0f, 0f, 0f, 0f); resizeContain(); src("wardrobe://member-placeholder") }
+            }
+        }
+        View {
+            attr { flex(1f); flexDirectionColumn() }
+            label({ name }, 16f, bold = true)
+            label(subtitle, 13f, muted = true)
+        }
+        View { attr { marginLeft(8f) }; label(marker, 18f, bold = true) }
+        if (open != null) event { click { open() } }
+    }
+
+    /** 显示一次确认的日期和所选衣物以及逐件的计数影响。 */
+    private fun ViewContainer<*, *>.wearDraft() {
+        val wear = state.wear
+        groupHeader({
+            val draft = wear.draft
+            when {
+                draft?.status == WearStatus.PLANNED -> "安排穿搭"
+                draft != null && draft.day < wear.today() -> "补记穿着"
+                else -> "记穿"
+            }
+        })
+        scrolled {
+            space(12f)
+            error()
+            vif({ wear.title.isNotBlank() }) { label({ wear.title }, 22f, heading = true); space(10f) }
+            action({ "穿搭日期 · ${wear.draft?.day.orEmpty()}" }, fullWidth = true) { wear.chooseDraftDay() }
+            vif({ wear.draft?.let { it.day == wear.today() && it.revision == null } == true }) {
+                space(8f)
+                action({ if (wear.draft?.status == WearStatus.PLANNED) "切换为已穿" else "改为计划" }) { wear.togglePlan() }
+            }
+            space(14f)
+            label({ "所选衣物 · ${wear.draft?.keys?.size ?: 0} 件" }, 19f, heading = true)
+            space(5f)
+            label({ if (wear.draft?.status == WearStatus.PLANNED) "确认已穿后才计次数。" else "同件衣物同一天只计一次。" }, 14f, muted = true)
+            space(10f)
+            input("搜索衣物", { wear.query }, "按名称查找", showTitle = false) { wear.search(it) }
+            space(12f)
+            vif({ wear.choices().isEmpty() }) { label({ "没有可选衣物。" }, muted = true) }
+            each({ wear.choices() }) { item ->
+                column {
+                    val selected = { item.key in wear.draft?.keys.orEmpty() }
+                    val credited = { item.key in wear.draft?.fromUndated.orEmpty() }
+                    wearRow(item.name, item.cover, {
+                        val effect = wear.effects[item.key]
+                        when {
+                            item.garmentId == null -> "档案已移除"
+                            !selected() && effect?.delta == -1 -> "移除后减少 1 次"
+                            !selected() -> "未选"
+                            wear.draft?.status == WearStatus.PLANNED -> "计划不计次数"
+                            credited() -> "沿用旧次数"
+                            effect?.delta == 1 -> "增加 1 次"
+                            effect?.delta == -1 -> "减少 1 次"
+                            effect?.alreadyDated == true -> "同日已计"
+                            else -> "总次数不变"
+                        }
+                    }, { if (selected()) "✓" else "＋" }) { wear.toggleItem(item.key) }
+                    vif({ selected() && wear.effects[item.key]?.allowsUndated == true }) {
+                        action({ "已计入旧次数" + if (credited()) " · 已选" else "" },
+                            active = credited, fullWidth = true,
+                            description = { "已计入旧次数 · ${item.name}" }) { wear.toggleCredit(item.key) }
+                        space(10f)
+                    }
+                    vif({
+                        selected() && item.garmentId != null && wear.draft?.let {
+                            it.status == WearStatus.WORN && it.day < wear.today()
+                        } == true && wear.effects[item.key]?.allowsUndated == false
+                    }) {
+                        label({
+                            if (wear.effects[item.key]?.alreadyDated == true) "当天已有穿着记录，继续沿用该日期。"
+                            else "没有可转入的无日期累计。"
+                        }, 13f, muted = true)
+                        space(8f)
+                    }
+                }
+            }
+            vif({ wear.more }) { action({ "加载更多衣物" }) { wear.search(wear.query, append = true) } }
+        }
+        vif({ wear.draft?.keys?.isNotEmpty() == true }) {
+            footer({ if (wear.draft?.status == WearStatus.PLANNED) "保存计划" else "确认已穿" }) { wear.save() }
+        }
+    }
+
+    /** 在来源详情内保留历史快照，支持计划转实穿及删除确认。 */
+    private fun ViewContainer<*, *>.wearRecord() {
+        val wear = state.wear
+        val entry = wear.current ?: return
+        groupHeader({ entry.title })
+        scrolled {
+            space(14f)
+            error()
+            label({ entry.day + if (entry.status == WearStatus.PLANNED) " · 计划" else " · 已穿" }, 18f, heading = true)
+            space(12f)
+            for (item in entry.items) {
+                val id = item.garmentId
+                wearRow(item.name, item.cover, { if (id == null) "档案已移除" else "衣物档案" },
+                    { if (id == null) "" else "›" }, id?.let { { state.detail(it) } })
+            }
+            if (entry.status == WearStatus.PLANNED && entry.day > wear.today()) {
+                label({ "到 ${entry.day} 后可确认已穿。" }, muted = true)
+            }
+            space(12f)
+            row {
+                action({ "编辑记录" }) { wear.edit() }
+                action({ "删除记录" }) { state.confirmWearDelete() }
+            }
+        }
+        if (entry.status == WearStatus.PLANNED && entry.day <= wear.today()) {
+            footer({ "确认已穿" }) { wear.edit(confirm = true) }
+        }
+    }
+
+    /** 每个已穿自然日只列一次，入口跳回日历查看全部来源。 */
+    private fun ViewContainer<*, *>.wearHistory() {
+        val wear = state.wear
+        groupHeader({ "穿着历史" })
+        scrolled {
+            space(14f)
+            label({ state.selected?.name.orEmpty() }, 22f, heading = true)
+            label({ "无日期累计 ${wear.history.undated} 次" }, muted = true)
+            space(12f)
+            vif({ wear.history.dates.isEmpty() }) { label({ "还没有带日期的穿着记录。" }, muted = true) }
+            each({ wear.history.dates }) { date ->
+                wardrobeOption({ date }, { "查看当日已穿来源" }) { wear.open(date) }
+            }
+        }
+    }
+
     private fun ViewContainer<*, *>.wearEditor() {
         header({ "编辑穿着次数" })
         scrolled {

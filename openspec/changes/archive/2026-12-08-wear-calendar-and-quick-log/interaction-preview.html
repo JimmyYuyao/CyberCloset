@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberCloset · 穿搭日历原型</title>
+<style>
+:root{color-scheme:light;--paper:#f5f0e6;--card:#fffcf6;--ink:#272a21;--muted:#5d6254;--line:#d6cdbd;--deep:#334b37;--mint:#e2eadc;--clay:#855132;--cream:#f3e5d5;--serif:Georgia,"Songti SC",SimSun,serif;--sans:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:#e9e4d7;color:var(--ink);font:1rem/1.5 var(--sans)}
+button,input{font:inherit}
+button{cursor:pointer;color:var(--ink);background:none;border:1px solid transparent;border-radius:.65rem;min-block-size:48px;padding:.55rem .8rem}
+button:disabled{opacity:.55;cursor:default}
+a{color:var(--deep)}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #846140;outline-offset:3px}
+button:focus:not(:focus-visible){outline:none}
+p,h1,h2,h3{margin:0}
+.workbench{max-width:1100px;min-height:100vh;margin:auto;padding:2rem 2.75rem;display:grid;grid-template-columns:minmax(230px,1fr) minmax(420px,448px);gap:clamp(2rem,7vw,7rem);align-items:start}
+.review{padding:1.55rem 0 0}
+.brand{display:flex;align-items:center;gap:.7rem;color:var(--deep);font-weight:750;letter-spacing:.055em}
+.brandmark{inline-size:32px;block-size:32px;border-radius:.55rem;display:grid;place-items:center;background:var(--deep);color:var(--card);font:1.25rem var(--serif)}
+.review h1{font:normal clamp(2.7rem,5.5vw,4.45rem)/1.12 var(--serif);margin:2.15rem 0 1rem}
+.review>p{color:var(--muted);max-inline-size:26em}
+.paths{display:grid;gap:.55rem;margin:1.6rem 0 1rem}
+.path{display:flex;align-items:center;text-align:left;justify-content:space-between;gap:1rem;border-color:#c7c0af;background:#f2ecdf;font-weight:650}
+.subtle{font-size:.825rem;color:var(--muted)}
+.text-links{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1.35rem;font-size:.875rem}
+.reset{padding-inline:0;color:var(--deep);text-decoration:underline;text-underline-offset:.2em}
+.phone{container:handset / inline-size;min-width:0;background:var(--paper);border:1px solid #c5bdab;border-radius:1.55rem;overflow:hidden;box-shadow:0 15px 45px #443b251c}
+.appbar,.bottom,.body,.flash{padding-inline:1rem}
+.appbar{padding-block:.45rem;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:.5rem;background:#faf6ec}
+.appbar .back{padding-inline:.65rem;white-space:nowrap}
+.appbar-name{font:1.07rem var(--serif);color:var(--deep);text-align:center}
+.body{padding-block:1.05rem .95rem;min-block-size:32rem}
+.page-title{font:normal 2.1rem/1.15 var(--serif);margin-bottom:.35rem}
+.page-desc,.caption,.muted{color:var(--muted);font-size:.875rem}
+.intro{margin-bottom:1rem}
+.month-head{display:flex;align-items:center;gap:.5rem;justify-content:space-between;margin-bottom:.55rem}
+.month-head h2,.section-title{font:normal 1.34rem/1.2 var(--serif)}
+.arrows{display:flex;gap:.5rem}
+.arrows button,.outline,.back,.jump{border-color:#c4bcac;background:var(--card)}
+.arrows button{min-inline-size:48px;padding:.35rem;font-size:1.15rem}
+.month-grid,.compact-days{display:grid;grid-template-columns:repeat(7,minmax(48px,1fr));gap:8px}
+.weekday{font-size:.75rem;text-align:center;color:var(--muted)}
+.day{min-block-size:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:.18rem .1rem;border-color:#ddd3c3;background:#faf6ec;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05}
+.day small{font-size:.63rem;font-weight:650;margin-top:.28rem;color:var(--deep)}
+.day[aria-pressed=true]{color:#fff;background:var(--deep);border-color:var(--deep)}
+.day[aria-pressed=true] small{color:#fff}
+.ghost-day{opacity:.64}
+.compact-days{display:none}
+.dayline{margin:1.15rem 0 .7rem;display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.records,.pick-list,.history-list{display:grid;gap:.65rem}
+.entry{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 48px;gap:.6rem;padding:.45rem .55rem;border:1px solid var(--line);border-radius:.82rem;background:var(--card);align-items:center}
+.entry-body{display:flex;align-items:center;text-align:left;gap:.7rem;min-width:0;padding:.3rem}
+.entry-body strong,.item-info strong{display:block;overflow-wrap:anywhere}
+.entry-body small{color:var(--muted)}
+.entry .record-arrow{display:grid;place-items:center;min-height:48px;border-radius:.65rem;background:var(--paper);font-size:1.1rem}
+.status{font-size:.75rem;padding:.14rem .43rem;display:inline-block;background:var(--mint);color:var(--deep);border-radius:.28rem;font-weight:700}
+.status.plan{background:var(--cream);color:#6d492e}
+.thumb{width:56px;height:59px;flex:0 0 56px;object-fit:cover;border-radius:.45rem;background:#ece4d7}
+.thumb.placeholder{object-fit:contain;padding:.48rem}
+.bottom{display:flex;flex-wrap:wrap;align-items:stretch;gap:.6rem;padding-block:.8rem;border-top:1px solid var(--line);background:#faf6ec}
+.bottom button{flex:1}
+.primary{background:var(--deep);color:#fff;font-weight:750}
+.bottom .cancel{flex:.42}
+.outline{color:var(--deep);font-weight:700}
+.empty{padding:.85rem 1rem;border:1px dashed #bdb39f;border-radius:.7rem;color:var(--muted)}
+.flash{display:flex;align-items:center;gap:.7rem;background:var(--mint);color:var(--deep);padding-block:.4rem;font-size:.875rem}
+.flash span{flex:1}
+.flash button{border-color:#9dad97;min-inline-size:64px}
+.field{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin:.7rem 0 1rem}
+.field input{max-width:100%;background:var(--card);color:var(--ink);border:1px solid #c4bcac;border-radius:.5rem;min-block-size:48px;padding:.35rem .5rem}
+.pick,.info-card{padding:.65rem .75rem;border:1px solid var(--line);border-radius:.8rem;background:var(--card)}
+.pick label{display:flex;align-items:center;gap:.65rem;min-block-size:48px}
+input[type=checkbox]{accent-color:var(--deep);width:19px;height:19px;flex:none}
+.pick small{display:block;color:var(--muted)}
+.pick .credit{border-top:1px solid var(--line);font-size:.84rem;margin-top:.4rem;padding-top:.35rem;color:var(--deep)}
+.note{color:var(--muted);font-size:.8rem;margin-block:.7rem 0}
+.inline-error{color:#722d23;background:#f2dfd6;border-radius:.5rem;padding:.65rem .75rem;margin-bottom:.75rem}
+.info-card{display:flex;gap:.8rem;align-items:center;margin-bottom:.65rem;width:100%}
+.info-card .thumb{inline-size:64px;block-size:69px;flex-basis:64px}
+.detail-metric{padding:.95rem 0;border-block:1px solid var(--line);margin:1rem 0}
+.detail-metric strong{display:block;color:var(--deep);font:normal 2.15rem var(--serif)}
+.counter{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.6rem}
+.counter button{min-inline-size:48px}
+.danger{border-color:#b28775;color:#783b29;background:#fff9f2}
+dialog{border:1px solid var(--line);border-radius:1rem;padding:1rem;width:min(92%,360px);color:var(--ink);background:var(--card)}
+dialog form{display:flex;flex-wrap:wrap;gap:.55rem;margin-top:.9rem}
+dialog form button{flex:1;min-width:90px}
+dialog::backdrop{background:#2a2a21a0}
+@container handset (max-width:419px){
+  .month-grid{display:none}
+  .compact-days{display:grid;grid-template-columns:repeat(5,minmax(48px,1fr));margin-bottom:.65rem}
+}
+@media(max-width:760px){
+ .workbench{display:flex;flex-direction:column;align-items:center;padding:0;gap:0}
+ .phone{order:-1;width:min(100%,448px);border-radius:0}
+ .review{padding:1.3rem 1rem;width:min(100%,448px)}
+ .review h1{font-size:2rem;margin:.65rem 0}
+}
+</style>
+</head>
+<body>
+<div class="workbench">
+  <aside class="review">
+    <div class="brand"><span class="brandmark" aria-hidden="true">C</span> CyberCloset</div>
+    <h1>穿搭日历原型</h1>
+    <p>选一天看看穿过什么，从已有套装记穿，或把一次旧累计补到正确日期。</p>
+    <nav class="paths" aria-label="演示入口">
+      <button class="path" data-action="calendar">查看穿搭日历 <span aria-hidden="true">→</span></button>
+      <button class="path" data-action="outfit">从套装记穿 <span aria-hidden="true">→</span></button>
+      <button class="path" data-action="demo-backdate">补记旧次数 <span aria-hidden="true">→</span></button>
+      <button class="path" data-action="garment">查看衣物历史 <span aria-hidden="true">→</span></button>
+    </nav>
+    <button class="reset" data-action="reset">重置演示数据</button>
+    <p class="subtle">演示日期为 2026 年 12 月 8 日。示例操作只在本页生效。</p>
+    <div class="text-links"><a href="proposal.md">OpenSpec 提案</a><a href="review-plan.md">评审规则与数据结构</a></div>
+  </aside>
+  <main id="phone" class="phone" aria-label="CyberCloset 手机原型"></main>
+</div>
+<dialog id="dialog"></dialog>
+<script>
+'use strict';
+const phone = document.getElementById('phone');
+const dialog = document.getElementById('dialog');
+const today = '2026-12-08';
+const dayMillis = 86400000;
+const assetRoot = location.pathname.includes('/archive/') ? '../../../../' : '../../../';
+const drawable = assetRoot + 'androidApp/src/main/res/drawable-nodpi/';
+const clothes = {
+  shirt:{name:'奶白衬衫', kind:'上衣', price:120, old:7, photo:'wardrobe_sample.jpg'},
+  trousers:{name:'炭灰直筒裤', kind:'下装', price:168, old:3},
+  shoes:{name:'深棕乐福鞋', kind:'鞋', price:245, old:4},
+  coat:{name:'橄榄色风衣', kind:'外套', price:299, old:2},
+  bag:{name:'帆布托特包', kind:'包', price:0, old:1},
+};
+const outfit = ['shirt','trousers','shoes'];
+const samples = [
+  {id:'early', date:'2026-12-03', status:'worn', title:'周四散步', ids:['bag']},
+  {id:'weekend', date:'2026-12-06', status:'worn', title:'周末走走', ids:['coat']},
+  {id:'lunch', date:today, status:'worn', title:'午间外出', ids:['coat','bag']},
+  {id:'commute', date:today, status:'plan', title:'轻便通勤', ids:[...outfit]},
+  {id:'tomorrow', date:'2026-12-09', status:'plan', title:'明日出门', ids:['bag','trousers']},
+];
+let entries, undated, credited, sequence, page, selected, month, draft, recordId, garmentId, notice, undo, problem;
+
+function initial() {
+  entries = structuredClone(samples);
+  undated = Object.fromEntries(Object.entries(clothes).map(([id,item]) => [id,item.old]));
+  credited = new Set();
+  sequence = 0; page = 'calendar'; selected = today; month = today.slice(0,7);
+  draft = null; recordId = null; garmentId = 'shirt'; notice = ''; undo = null; problem = '';
+}
+const dayKey = (id,date) => id + '|' + date;
+function dayPairs() {
+  return new Set(entries.filter(entry => entry.status === 'worn').flatMap(entry => entry.ids.map(id => dayKey(id,entry.date))));
+}
+function wornDates(id) {
+  return [...new Set(entries.filter(e => e.status === 'worn' && e.ids.includes(id)).map(e => e.date))].sort().reverse();
+}
+const total = id => undated[id] + wornDates(id).length;
+const iso = time => new Date(time).toISOString().slice(0,10);
+const shift = (day, amount) => iso(Date.parse(day) + amount * dayMillis);
+const fullDate = date => date.slice(0,4) + '年' + Number(date.slice(5,7)) + '月' + Number(date.slice(8,10)) + '日';
+const monthName = () => month.slice(0,4) + '年' + Number(month.slice(5,7)) + '月';
+function selectDay(day) { selected = day; month = day.slice(0,7); }
+function thumb(id) {
+  const image = clothes[id]?.photo;
+  return '<img class="thumb ' + (image ? '' : 'placeholder') + '" src="' + drawable + (image || 'wardrobe_member_photo_placeholder.png') + '" alt="">';
+}
+function action(label, name, cls = '', data = '') {
+  return '<button type="button" class="' + cls + '" data-action="' + name + '" ' + data + '>' + label + '</button>';
+}
+function header(title, back = 'calendar') {
+  return '<div class="appbar">' + action('‹ 返回','back','back','data-to="' + back + '"') +
+    '<span class="appbar-name">' + title + '</span>' + action('今天','today','jump') + '</div>';
+}
+function footer(main) { return '<div class="bottom">' + main + '</div>'; }
+function status(entry) { return '<span class="status ' + (entry.status === 'plan' ? 'plan">计划' : '">已穿') + '</span>'; }
+function flash() {
+  if (!notice) return '';
+  return '<div class="flash" role="status"><span>' + notice + '</span>' +
+    (undo ? action('撤销','undo') : '') + '</div>';
+}
+function dateButton(date, compact = false) {
+  const items = entries.filter(e => e.date === date);
+  const mark = items.some(e => e.status === 'worn') ? '已穿' : items.length ? '计划' : '';
+  const display = compact && date === today ? '今' : Number(date.slice(8,10));
+  return action(display + (mark ? '<small>' + mark + '</small>' : ''), 'select-date',
+    'day' + (date.startsWith(month) ? '' : ' ghost-day'),
+    'data-date="' + date + '" aria-pressed="' + (date === selected) + '" aria-label="' + fullDate(date) +
+    (date === today ? '，今天' : '') + (mark ? '，' + mark : '') + '"');
+}
+function datesPanel() {
+  const first = month + '-01';
+  const start = shift(first,-(new Date(first).getUTCDay()+6)%7);
+  const dates = [];
+  for (let date = start; dates.length < 42; date = shift(date,1)) {
+    if (dates.length && dates.length % 7 === 0 && date.slice(0,7) > month) break;
+    dates.push(dateButton(date));
+  }
+  const weekdays = [...'一二三四五六日'].map(day => '<div class="weekday" aria-hidden="true">' + day + '</div>').join('');
+  return '<div class="month-head"><h2>' + monthName() + '</h2><div class="arrows">' +
+    action('‹','month-prev','', 'aria-label="上个月"') + action('›','month-next','', 'aria-label="下个月"') + '</div></div>' +
+    '<div class="month-grid" aria-label="整月日期">' + weekdays + dates.join('') + '</div>' +
+    '<div class="compact-days" aria-label="附近五天">' + [-2,-1,0,1,2].map(offset => dateButton(shift(selected,offset),true)).join('') + '</div>';
+}
+function recordCard(record) {
+  const title = record.title || clothes[record.ids[0]].name;
+  const summary = '<span class="entry-body">' + thumb(record.ids[0]) + '<span>' + status(record) +
+    '<strong>' + title + '</strong><small>' + record.ids.length + ' 件衣物</small></span></span>';
+  return action(summary + '<span class="record-arrow" aria-hidden="true">›</span>',
+    'record','entry','data-id="' + record.id + '"');
+}
+function calendarPage() {
+  const records = entries.filter(entry => entry.date === selected).sort((left,right) => (left.status === 'plan') - (right.status === 'plan'));
+  const label = selected > today ? '安排穿搭' : selected < today ? '补记穿着' : '记穿';
+  return header('穿搭日历','wardrobe') + '<div class="body"><div class="intro"><h2 class="page-title">穿搭日历</h2>' +
+    '<p class="page-desc">查看每天穿过和计划的衣物</p></div>' + datesPanel() +
+    '<div class="dayline"><h3 class="section-title">' + fullDate(selected).slice(5) + (selected === today ? ' · 今天' : '') + '</h3>' +
+    action('选择日期','jump-date','outline') + '</div>' +
+    (records.length ? '<div class="records">' + records.map(recordCard).join('') + '</div>' : '<p class="empty">这一天还没有穿搭记录。</p>') +
+    '</div>' + flash() + footer(action(label,'open-editor','primary'));
+}
+function garmentTile(id) {
+  const item = clothes[id];
+  return action(thumb(id) + '<span class="item-info"><strong>' + item.name + '</strong><span class="caption">' +
+    item.kind + '</span></span>','open-garment','info-card entry-body','data-id="' + id + '"');
+}
+function outfitPage() {
+  return header('套装详情','wardrobe') + '<div class="body"><div class="intro"><h2 class="page-title">轻便通勤</h2>' +
+    '<p class="page-desc">套装 · 3 件衣物</p></div>' + outfit.map(garmentTile).join('') +
+    '</div>' + footer(action('记穿','outfit-log','primary'));
+}
+function wardrobePage() {
+  return header('衣柜') + '<div class="body"><h2 class="page-title">衣柜</h2><div class="paths">' +
+    action('穿搭日历','calendar','path') + action('轻便通勤 · 套装','outfit','path') + action('奶白衬衫 · 衣物详情','garment','path') +
+    '</div></div>';
+}
+function garmentPage() {
+  const item = clothes[garmentId];
+  const count = total(garmentId);
+  const dates = wornDates(garmentId);
+  const cost = count ? '¥' + (item.price / count).toFixed(2) + '/次' : '尚未穿着';
+  return header('衣物详情','wardrobe') + '<div class="body"><h2 class="page-title">' + item.name + '</h2>' +
+    '<p class="page-desc">' + item.kind + ' · ¥' + item.price.toFixed(2) + '</p><div class="detail-metric">' +
+    '<strong data-total="' + count + '">' + count + ' 次</strong><p class="muted">无日期累计 ' + undated[garmentId] +
+    ' 次 · 已记日期 ' + dates.length + ' 天</p><p>单次穿着成本 ' + cost + '</p>' +
+    '<div class="counter">' + action('＋1','count-up','outline') + action('−1','count-down','outline') +
+    action('输入次数','set-count','outline') + '</div></div><h3 class="section-title">穿着历史</h3>' +
+    (dates.length ? '<div class="history-list paths">' + dates.map(date => action(fullDate(date),'select-date','path','data-date="' + date + '"')).join('') +
+    '</div>' : '<p class="note">还没有带日期的穿着记录。</p>') + '</div>' + flash() +
+    footer(action('记穿','garment-log','primary'));
+}
+function recordPage() {
+  const item = entries.find(entry => entry.id === recordId);
+  if (!item) return calendarPage();
+  const confirmable = item.status === 'plan' && item.date <= today;
+  return header('穿搭记录') + '<div class="body"><div class="intro">' + status(item) +
+    '<h2 class="page-title">' + (item.title || '穿搭记录') + '</h2><p class="page-desc">' + fullDate(item.date) +
+    '</p></div>' + item.ids.map(garmentTile).join('') +
+    (item.status === 'plan' && !confirmable ? '<p class="note">到 ' + fullDate(item.date) + '后可确认已穿。</p>' : '') +
+    '</div>' + footer(action('删除记录','delete-record','danger') +
+    action('编辑','edit-record','outline') + (confirmable ? action('确认已穿','confirm-plan','primary') : ''));
+}
+function existingDay(id) {
+  return entries.some(entry => entry.id !== draft.replaceId && entry.status === 'worn' &&
+    entry.date === draft.date && entry.ids.includes(id));
+}
+function canUseOld(id) {
+  const original = entries.find(entry => entry.id === draft.replaceId);
+  const sameCredited = original?.status === 'worn' && original.date === draft.date && original.ids.includes(id) &&
+    credited.has(dayKey(id,original.date));
+  const releasing = original?.status === 'worn' && original.date !== draft.date && original.ids.includes(id) &&
+    credited.has(dayKey(id,original.date)) && !entries.some(entry => entry.id !== original.id &&
+      entry.date === original.date && entry.status === 'worn' && entry.ids.includes(id));
+  return draft.status === 'worn' && draft.date < today && !existingDay(id) && !sameCredited &&
+    (undated[id] > 0 || releasing);
+}
+function editorEffect(id, checked, original) {
+  const previouslyWorn = original?.status === 'worn' && original.ids.includes(id);
+  const sameDate = previouslyWorn && original.date === draft.date;
+  const removingDay = previouslyWorn && (!checked || !sameDate) &&
+    !entries.some(entry => entry.id !== original.id && entry.status === 'worn' &&
+      entry.date === original.date && entry.ids.includes(id));
+  const returnsCredit = removingDay && credited.has(dayKey(id,original.date));
+  if (!checked) {
+    if (!previouslyWorn) return clothes[id].kind;
+    return !removingDay ? '仍有同日来源' : returnsCredit ? '退回 1 次旧累计' : '减少 1 次';
+  }
+  if (draft.status === 'plan') return '计划不计次数';
+  const oldChoice = draft.old.includes(id);
+  const dayAdded = !sameDate && !existingDay(id);
+  if (removingDay) {
+    const delta = Number(dayAdded && !oldChoice) - Number(!returnsCredit);
+    return delta < 0 ? '变更日期后减 1 次' : delta > 0 ? '变更日期后加 1 次' : '变更日期后总次数不变';
+  }
+  if (existingDay(id)) return '同日已计';
+  if (oldChoice || credited.has(dayKey(id,draft.date))) return '沿用旧次数';
+  return sameDate ? '保留本日记录' : '增加 1 次';
+}
+function editorPage() {
+  const planned = draft.status === 'plan';
+  const editing = draft.replaceId && !draft.confirming;
+  const title = editing ? '编辑穿搭' : planned ? '安排穿搭' : draft.date < today ? '补记穿着' : '记穿';
+  const original = entries.find(entry => entry.id === draft.replaceId);
+  const rows = Object.entries(clothes).map(([id,item]) => {
+    const checked = draft.ids.includes(id);
+    const data = ' data-garment="' + id + '"';
+    const key = dayKey(id,draft.date);
+    const effect = editorEffect(id,checked,original);
+    const old = checked && !planned && draft.date < today ? (canUseOld(id) ?
+      '<label class="credit"><input type="checkbox" data-field="old"' + data +
+      (draft.old.includes(id) ? ' checked' : '') + '>已计入旧次数</label>' :
+      '<p class="note">' + (existingDay(id) ? '同日已计，无需再转旧次数。' :
+        credited.has(key) ? '本日已使用一次旧累计。' : '没有可用的无日期累计。') + '</p>') : '';
+    return '<div class="pick"><label><input type="checkbox" data-field="member"' + data + (checked ? ' checked' : '') +
+      '>' + thumb(id) + '<span class="item-info"><strong>' + item.name + '</strong><small>' + effect + '</small></span></label>' +
+      old + '</div>';
+  }).join('');
+  const alternative = !editing && !draft.confirming && draft.date === today ?
+    action(planned ? '切换为已穿' : '改为计划','toggle-plan','outline') : '';
+  return header('编辑记录',draft.origin) + '<div class="body"><h2 class="page-title">' + title + '</h2>' +
+    '<p class="page-desc">' + (draft.title || '选择这次要记录的衣物') + '</p><div class="field">' +
+    '<label for="entry-date">穿搭日期</label><input id="entry-date" aria-label="穿搭日期" data-field="draft-date" type="date" value="' +
+    draft.date + '"></div>' + (problem ? '<p role="alert" class="inline-error">' + problem + '</p>' : '') +
+    '<div class="dayline"><h3 class="section-title">所选衣物 · ' + draft.ids.length + ' 件</h3>' +
+    action('选通勤套装','choose-outfit','outline') + '</div><div class="pick-list">' + rows + '</div>' +
+    '<p class="note">' + (planned ? '保存计划后，确认已穿才会更新次数。' : '同一件衣物同一天只计一次。') + '</p></div>' +
+    footer(alternative + action(editing ? '保存修改' : planned ? '保存计划' : '确认已穿','save','primary',
+      draft.ids.length ? '' : 'disabled'));
+}
+function render(focusAction = '') {
+  const pages = {calendar:calendarPage,wardrobe:wardrobePage,outfit:outfitPage,garment:garmentPage,
+    record:recordPage,editor:editorPage};
+  phone.innerHTML = pages[page]();
+  if (focusAction) phone.querySelector('[data-action="' + focusAction + '"]')?.focus({preventScroll:true});
+}
+function visit(next) {
+  const moved = page !== next;
+  page = next; problem = '';
+  render(moved ? 'back' : '');
+  if (moved) window.scrollTo(0,0);
+}
+function openEditor(origin, {date = selected, ids = [], title = '', original, confirming = false} = {}) {
+  draft = {origin, date, ids:[...ids], title, old:[], confirming, replaceId:original?.id || '',
+    status: confirming ? 'worn' : original?.status || (date > today ? 'plan' : 'worn')};
+  visit('editor');
+}
+function replaceEntry(id, next, useOld = []) {
+  const before = dayPairs();
+  entries = entries.filter(entry => entry.id !== id);
+  if (next) entries.push(next);
+  const after = dayPairs();
+  before.forEach(pair => {
+    if (!after.has(pair) && credited.delete(pair)) undated[pair.split('|')[0]]++;
+  });
+  useOld.forEach(garment => {
+    const key = dayKey(garment,next.date);
+    if (!before.has(key) && after.has(key)) {
+      undated[garment]--;
+      credited.add(key);
+    }
+  });
+}
+function saveDraft() {
+  const original = entries.find(item => item.id === draft.replaceId);
+  if (!draft.ids.length) return;
+  if (draft.status === 'worn' && draft.date > today) {
+    problem = '未来日期可以保存为计划，到当天后再确认已穿。'; render(); return;
+  }
+  if (draft.status === 'plan' && draft.date < today && original?.date !== draft.date) {
+    problem = '请选择今天或未来日期安排计划。'; render(); return;
+  }
+  if (draft.old.some(id => !canUseOld(id))) {
+    problem = '旧次数或当天记录有变化，请重新选择补记方式。'; render(); return;
+  }
+  const item = {id:original?.id || 'new-' + ++sequence,date:draft.date,status:draft.status,
+    title:draft.title || (draft.ids.length === 1 ? clothes[draft.ids[0]].name : '手动选择'),ids:[...draft.ids]};
+  replaceEntry(item.id,item,draft.old);
+  undo = item.status === 'worn' && (!original || draft.confirming) ? {id:item.id, original} : null;
+  notice = item.status === 'plan' ? '已保存穿搭计划，次数未变。' : '已保存穿着记录。';
+  selectDay(item.date); visit('calendar');
+}
+function showDialog(kind) {
+  const content = {
+    date: '<h2 class="section-title">选择日期</h2><div class="field"><label for="jump">日期</label>' +
+      '<input id="jump" type="date" value="' + selected + '"></div>',
+    count: '<h2 class="section-title">校正总次数</h2><p class="note">已记录的日期会保留。</p>' +
+      '<div class="field"><label for="total-input">穿着总次数</label><input id="total-input" type="number" min="0" step="1" value="' +
+      total(garmentId) + '"></div><p class="note" role="alert" id="count-error"></p>',
+    delete: '<h2 class="section-title">删除这条记录？</h2><p class="note">如果这是当天唯一来源，对应日期次数会重新计算。</p>',
+  };
+  dialog.innerHTML = content[kind] + '<form method="dialog">' + action('取消','close-dialog','outline') +
+    action(kind === 'delete' ? '删除记录' : '确定','dialog-apply',kind === 'delete' ? 'danger' : 'primary','data-kind="' + kind + '"') +
+    '</form>';
+  dialog.showModal();
+}
+function applyDialog(kind) {
+  if (kind === 'date') {
+    const date = dialog.querySelector('#jump').value;
+    if (!date) return;
+    selectDay(date); visit('calendar');
+  }
+  if (kind === 'count') {
+    const input = dialog.querySelector('#total-input').value;
+    const count = Number(input);
+    const dated = wornDates(garmentId).length;
+    if (!input || !Number.isSafeInteger(count) || count < dated) {
+      dialog.querySelector('#count-error').textContent = '请输入不小于 ' + dated + ' 的整数。';
+      return;
+    }
+    undated[garmentId] = count - dated; visit('garment');
+  }
+  if (kind === 'delete') {
+    replaceEntry(recordId,null); notice = '已删除这条记录。'; undo = null; visit('calendar');
+  }
+  dialog.close();
+}
+document.addEventListener('click',event => {
+  const trigger = event.target.closest('button[data-action]');
+  if (!trigger) return;
+  const {action:name,to,date,id,kind} = trigger.dataset;
+  switch (name) {
+    case 'reset': initial(); visit('calendar'); return;
+    case 'back': visit(to); return;
+    case 'calendar': case 'wardrobe': case 'outfit': visit(name); return;
+    case 'garment': garmentId = 'shirt'; visit('garment'); return;
+    case 'open-garment': garmentId = id; visit('garment'); return;
+    case 'today': selectDay(today); visit('calendar'); return;
+    case 'select-date': selectDay(date); visit('calendar'); render('jump-date'); return;
+    case 'record': recordId = id; visit('record'); return;
+    case 'jump-date': showDialog('date'); return;
+    case 'set-count': showDialog('count'); return;
+    case 'delete-record': showDialog('delete'); return;
+    case 'close-dialog': dialog.close(); return;
+    case 'dialog-apply': applyDialog(kind); return;
+    case 'month-prev': case 'month-next': {
+      const first = new Date(month + '-01');
+      first.setUTCMonth(first.getUTCMonth() + (name === 'month-next' ? 1 : -1));
+      selectDay(iso(first)); render(name); return;
+    }
+    case 'open-editor': openEditor('calendar'); return;
+    case 'outfit-log': openEditor('outfit',{date:today,ids:outfit,title:'轻便通勤'}); return;
+    case 'garment-log': openEditor('garment',{date:today,ids:[garmentId]}); return;
+    case 'demo-backdate': openEditor('calendar',{date:shift(today,-1),ids:['shirt']}); return;
+    case 'confirm-plan': case 'edit-record': {
+      const original = entries.find(entry => entry.id === recordId);
+      if (!original || name === 'confirm-plan' && original.date > today) return;
+      openEditor('record',{date:original.date,ids:original.ids,title:original.title,original,confirming:name === 'confirm-plan'}); return;
+    }
+    case 'choose-outfit': draft.ids = [...outfit]; draft.title = '轻便通勤'; draft.old = []; render('choose-outfit'); return;
+    case 'toggle-plan': draft.status = draft.status === 'plan' ? 'worn' : 'plan'; draft.old = []; render('toggle-plan'); return;
+    case 'save': saveDraft(); return;
+    case 'count-up': undated[garmentId]++; render('count-up'); return;
+    case 'count-down': undated[garmentId] = Math.max(0,undated[garmentId]-1); render('count-down'); return;
+    case 'undo':
+      if (!undo) return;
+      replaceEntry(undo.id,undo.original); undo = null; notice = '已撤销本次记穿。'; visit('calendar'); return;
+  }
+});
+phone.addEventListener('change',event => {
+  if (!draft) return;
+  const {field,garment} = event.target.dataset;
+  if (field === 'draft-date' && event.target.value) {
+    draft.date = event.target.value; draft.old = [];
+    if (!draft.replaceId) draft.status = draft.date > today ? 'plan' : 'worn';
+  }
+  if (field === 'member') {
+    draft.ids = event.target.checked ? [...draft.ids,garment] : draft.ids.filter(id => id !== garment);
+    draft.old = draft.old.filter(id => draft.ids.includes(id));
+  }
+  if (field === 'old') draft.old = event.target.checked ? [...draft.old,garment] : draft.old.filter(id => id !== garment);
+  problem = '';
+  if (field) {
+    render();
+    phone.querySelector('[data-field="' + field + '"]' +
+      (garment ? '[data-garment="' + garment + '"]' : ''))?.focus({preventScroll:true});
+  }
+});
+initial();
+render();
+</script>
+</body>
+</html>

@@ -66,6 +66,7 @@ internal data class GarmentRow(
     @ColumnInfo(defaultValue = "0") val manualColors: Boolean,
     val brandId: Long? = null,
     val seriesId: Long? = null,
+    @ColumnInfo(defaultValue = "0") val undatedWearCount: Long = 0,
 )
 
 @Entity(
@@ -276,7 +277,8 @@ internal interface WardrobeDao {
     @Query("SELECT wearCount FROM garment WHERE id = :id") suspend fun wearCount(id: Long): Long?
 
     /** 仅更新穿着次数，保持衣物的查询排序和其他字段。 */
-    @Query("UPDATE garment SET wearCount = :count WHERE id = :id") suspend fun updateWearCount(id: Long, count: Long)
+    @Query("UPDATE garment SET wearCount = :count, undatedWearCount = :undated WHERE id = :id")
+    suspend fun updateWearCount(id: Long, count: Long, undated: Long)
 
     /** 记录颜色是否经过人工调整及相册修改时间，保持衣物正文和穿着次数。 */
     @Query("UPDATE garment SET updatedAt = :time, manualColors = :manualColors WHERE id = :id")
@@ -305,9 +307,13 @@ internal interface WardrobeDao {
 }
 
 @Database(entities = [CategoryRow::class, BrandRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class,
-    CatalogMetadata::class, AppearancePreference::class, GroupRow::class, GroupMemberRow::class], version = 5)
+    CatalogMetadata::class, AppearancePreference::class, GroupRow::class, GroupMemberRow::class,
+    WearEntryRow::class, WearItemRow::class, WearDayRow::class], version = 6)
 internal abstract class WardrobeDatabase : RoomDatabase() {
     abstract fun wardrobe(): WardrobeDao
+
+    /** 提供穿搭记录、日期和去重计数的 Room 接口。 */
+    abstract fun wear(): WearDao
 
     companion object {
         @Volatile private var instance: WardrobeDatabase? = null
@@ -372,10 +378,26 @@ internal abstract class WardrobeDatabase : RoomDatabase() {
             }
         }
 
+        /** 将旧次数完整保留为无日期累计，并建立独立日历。 */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            /** 保留原总次数，新建空穿着来源和计数表。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE garment ADD COLUMN undatedWearCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE garment SET undatedWearCount=wearCount")
+                db.execSQL("CREATE TABLE wear_entry (id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL, outfitId INTEGER, title TEXT NOT NULL, createdAt INTEGER NOT NULL, revision INTEGER NOT NULL, FOREIGN KEY(outfitId) REFERENCES wardrobe_group(id) ON DELETE SET NULL)")
+                db.execSQL("CREATE INDEX index_wear_entry_day_status ON wear_entry(day,status)")
+                db.execSQL("CREATE INDEX index_wear_entry_outfitId ON wear_entry(outfitId)")
+                db.execSQL("CREATE TABLE wear_entry_item (entryId TEXT NOT NULL, garmentKey INTEGER NOT NULL, garmentId INTEGER, name TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(entryId,garmentKey), FOREIGN KEY(entryId) REFERENCES wear_entry(id) ON DELETE CASCADE, FOREIGN KEY(garmentId) REFERENCES garment(id) ON DELETE SET NULL)")
+                db.execSQL("CREATE INDEX index_wear_entry_item_garmentId_entryId ON wear_entry_item(garmentId,entryId)")
+                db.execSQL("CREATE TABLE wear_day (garmentId INTEGER NOT NULL, day TEXT NOT NULL, fromUndated INTEGER NOT NULL, PRIMARY KEY(garmentId,day), FOREIGN KEY(garmentId) REFERENCES garment(id) ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX index_wear_day_day ON wear_day(day)")
+            }
+        }
+
         /** 以相同的非破坏迁移链打开正式库及有独立文件名的验收库。 */
         fun create(context: Context, databaseName: String): WardrobeDatabase =
             Room.databaseBuilder(context.applicationContext, WardrobeDatabase::class.java, databaseName)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
 
         /** 获取应用正式衣柜的数据库单例。 */
         fun open(context: Context): WardrobeDatabase = instance ?: synchronized(this) {

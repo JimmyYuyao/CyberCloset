@@ -18,6 +18,7 @@ import com.wardrobe.app.storage.flattenLegacyCategories
 import com.wardrobe.shared.catalog.normalizedName
 import com.wardrobe.shared.catalog.GROUP_DEPTH_LIMIT
 import com.wardrobe.shared.catalog.WardrobeError
+import com.wardrobe.shared.catalog.validWearDay
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,7 +58,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         store.migrateAppearance(legacy.getString("theme", null),
             legacy.getInt("grid-columns", 3).takeIf { legacy.contains("grid-columns") })
         val present = snapshot(store.db)
-        if (listOf("garment", "appearance_preference", "wardrobe_group").any { present.rows(it).length() > 0 }) return true
+        if (listOf("garment", "appearance_preference", "wardrobe_group", "wear_entry").any { present.rows(it).length() > 0 }) return true
         val fresh = Room.inMemoryDatabaseBuilder(context, WardrobeDatabase::class.java).build()
         return try {
             val empty = WardrobeStore(fresh)
@@ -79,7 +80,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         val sourceVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         val files = mediaNames(rows)
         val json = rows.toString().toByteArray(Charsets.UTF_8)
-        val manifest = JSONObject().put("format", "CyberCloset").put("version", 3)
+        val manifest = JSONObject().put("format", "CyberCloset").put("version", 4)
             .put("exportedAt", exportedAt).put("applicationVersion", sourceVersion)
             .put("records", sha256(json.inputStream()))
         val digests = JSONObject()
@@ -145,7 +146,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             if (!seen.containsAll(recordFiles)) throw BackupRejected("此文件缺少衣柜备份清单。")
             val manifest = JSONObject(File(stage, "manifest.json").readText())
             val version = manifest.getInt("version")
-            if (manifest.getString("format") != "CyberCloset" || version !in 1..3) {
+            if (manifest.getString("format") != "CyberCloset" || version !in 1..4) {
                 throw BackupRejected("此备份格式或版本不受支持。")
             }
             val records = File(stage, "wardrobe.json")
@@ -153,6 +154,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             val rows = JSONObject(records.readText())
             if (version == 1) upgradeLegacyRecords(rows)
             if (version == 2) upgradeFlatGroups(rows)
+            if (version < 4) upgradeWearRecords(rows)
             val files = mediaNames(rows)
             val checks = manifest.getJSONObject("photos")
             if (files.toSet() != checks.keys().asSequence().toSet() ||
@@ -180,7 +182,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
 
     /** 在校验原始摘要后升级旧备份的表集合和种类，不改写用户的 ZIP。 */
     private fun upgradeLegacyRecords(rows: JSONObject) {
-        if (rows.keys().asSequence().toSet() != tables.map { it.first }.toSet() - groupTables) {
+        if (rows.keys().asSequence().toSet() != tables.map { it.first }.toSet() - groupTables - wearTables) {
             throw BackupRejected("旧版备份记录类型不完整。")
         }
         val categoryRows = rows.rows("category")
@@ -207,6 +209,18 @@ internal class WardrobeBackup(private val context: Context, private val store: W
                 .put("name", row.name).put("nameKey", row.nameKey))
         })
         for (table in groupTables) rows.put(table, JSONArray())
+    }
+
+    /** 保留旧格式的累计，给尚未提供日期的备份补齐空日历。 */
+    private fun upgradeWearRecords(rows: JSONObject) {
+        if (wearTables.any(rows::has)) throw BackupRejected("旧版备份包含未知的穿搭记录。")
+        val garments = rows.rows("garment")
+        for (index in 0 until garments.length()) {
+            val item = garments.getJSONObject(index)
+            if (item.has("undatedWearCount")) throw BackupRejected("旧版备份包含未知的穿着字段。")
+            item.put("undatedWearCount", item.get("wearCount"))
+        }
+        for (table in wearTables) rows.put(table, JSONArray())
     }
 
     /** 校验过摘要的平面组原样迁移到顶层。 */
@@ -343,9 +357,42 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             }
         }
         validateRelations(sql)
+        validateWear(sql)
         for (marker in listOf("category-seed", "brand-seed", "appearance-migrated")) {
             sql.execSQL("INSERT OR IGNORE INTO catalog_metadata (`key`) VALUES (?)", arrayOf(marker))
         }
+    }
+
+    /** 验证自然日、来源、旧次数凭据和总次数，再从实际来源重建日期。 */
+    private fun validateWear(sql: SupportSQLiteDatabase) {
+        sql.query("SELECT DISTINCT day FROM wear_entry UNION SELECT day FROM wear_day").use { cursor ->
+            while (cursor.moveToNext()) if (!validWearDay(cursor.getString(0))) {
+                throw BackupRejected("备份包含无效的穿搭日期。")
+            }
+        }
+        sql.query("SELECT id FROM wear_entry").use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                if (runCatching { UUID.fromString(id).toString() }.getOrNull() != id) {
+                    throw BackupRejected("备份包含无效的穿搭标识。")
+                }
+            }
+        }
+        val live = "SELECT DISTINCT i.garmentId,e.day FROM wear_entry_item i JOIN wear_entry e ON e.id=i.entryId WHERE e.status='WORN' AND i.garmentId IS NOT NULL"
+        val checks = listOf(
+            "SELECT 1 FROM wear_entry e LEFT JOIN wardrobe_group w ON w.id=e.outfitId WHERE e.status NOT IN ('PLANNED','WORN') OR e.source NOT IN ('MANUAL','GARMENT','OUTFIT') OR e.revision<1 OR trim(e.title)='' OR (e.outfitId IS NOT NULL AND (e.source<>'OUTFIT' OR w.kind<>'OUTFIT')) OR NOT EXISTS(SELECT 1 FROM wear_entry_item i WHERE i.entryId=e.id)",
+            "SELECT 1 FROM wear_entry_item WHERE garmentKey<=0 OR position<0 OR trim(name)='' OR (garmentId IS NOT NULL AND garmentKey<>garmentId)",
+            "SELECT 1 FROM wear_entry_item GROUP BY entryId HAVING min(position)<>0 OR max(position)<>count(*)-1 OR count(DISTINCT position)<>count(*)",
+            "SELECT 1 FROM wear_day WHERE fromUndated NOT IN (0,1)",
+            "SELECT garmentId,day FROM wear_day EXCEPT $live",
+            "$live EXCEPT SELECT garmentId,day FROM wear_day",
+            "SELECT 1 FROM garment g WHERE undatedWearCount<0 OR wearCount-undatedWearCount <> (SELECT count(*) FROM wear_day d WHERE d.garmentId=g.id)",
+        )
+        for (query in checks) if (sql.query("$query LIMIT 1").use { it.moveToFirst() }) {
+            throw BackupRejected("备份中的穿搭记录和穿着次数不一致。")
+        }
+        sql.execSQL("DELETE FROM wear_day WHERE fromUndated=0")
+        sql.execSQL("INSERT OR IGNORE INTO wear_day(garmentId,day,fromUndated) SELECT garmentId,day,0 FROM ($live)")
     }
 
     private fun validateRelations(sql: SupportSQLiteDatabase) {
@@ -403,8 +450,9 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         val photoSuffixes = listOf(".jpg", ".thumb.jpg")
         val recordFiles = setOf("wardrobe.json", "manifest.json")
         val groupTables = listOf("wardrobe_group", "group_member")
+        val wearTables = listOf("wear_entry", "wear_entry_item", "wear_day")
         val tables = listOf("category" to false, "brand_entry" to true, "garment" to false,
             "photo" to false, "garment_color" to false, "catalog_metadata" to false, "appearance_preference" to false) +
-            groupTables.map { it to false }
+            (groupTables + wearTables).map { it to false }
     }
 }
