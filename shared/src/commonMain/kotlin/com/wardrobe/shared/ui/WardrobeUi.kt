@@ -55,6 +55,7 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.WEAR_EDIT }) { wearDraft() }
             vif({ state.screen == Screen.WEAR_RECORD }) { wearRecord() }
             vif({ state.screen == Screen.WEAR_HISTORY }) { wearHistory() }
+            vif({ state.screen == Screen.WEAR_MATCHES }) { wearMatches() }
             vif({ state.screen == Screen.BRANDS }) { brands() }
             vif({ state.screen == Screen.BRAND_DETAIL }) { brandDetail() }
             vif({ state.screen == Screen.BRAND_EDIT }) { brandEditor() }
@@ -1110,6 +1111,7 @@ internal class WardrobeUi(
                     action({ "记穿" }) { state.selected?.let { state.wear.start(Screen.DETAIL, item = it) } }
                     action({ "穿着历史" }) { state.go(Screen.WEAR_HISTORY) }
                 }
+                action({ "搭过哪些" }, fullWidth = true) { state.openWearMatches() }
             }
             panel {
                 label({ "购入记录" }, 18f, heading = true)
@@ -1368,6 +1370,14 @@ internal class WardrobeUi(
             error()
             vif({ wear.title.isNotBlank() }) { label({ wear.title }, 22f, heading = true); space(10f) }
             action({ "穿搭日期 · ${wear.draft?.day.orEmpty()}" }, fullWidth = true) { wear.chooseDraftDay() }
+            vif({ wear.unavailable.isNotEmpty() }) {
+                space(10f)
+                panel {
+                    label({ "已移除的衣物" }, 16f, bold = true)
+                    label({ wear.unavailable.joinToString("、") }, 14f)
+                    label({ "可从下方另选衣物。" }, 13f, muted = true)
+                }
+            }
             vif({ wear.draft?.let { it.day == wear.today() && it.revision == null } == true }) {
                 space(8f)
                 action({ if (wear.draft?.status == WearStatus.PLANNED) "切换为已穿" else "改为计划" }) { wear.togglePlan() }
@@ -1450,6 +1460,43 @@ internal class WardrobeUi(
         }
         if (entry.status == WearStatus.PLANNED && entry.day <= wear.today()) {
             footer({ "确认已穿" }) { wear.edit(confirm = true) }
+        }
+        if (entry.status == WearStatus.WORN) footer({ "再记一次" }) { wear.reuse() }
+    }
+
+    /** 将当前的套装和历史来源分成两个区段，保留页内滚动位置。 */
+    private fun ViewContainer<*, *>.wearMatches() {
+        val wear = state.wear
+        groupHeader({ "搭过哪些" })
+        scrolled(initialOffset = wear.matchOffset, onOffset = { wear.matchOffset = it }) {
+            space(14f)
+            label({ wear.matchSubject?.name.orEmpty() }, 24f, heading = true)
+            space(10f)
+            error()
+            vif({ state.error.isNotEmpty() }) { action({ "刷新结果" }) { wear.retryMatches() } }
+            vif({ wear.matchLoading }) { label({ "正在读取搭配…" }, muted = true) }
+            space(12f)
+            label({ "当前套装" }, 19f, heading = true)
+            space(8f)
+            vif({ !wear.matchLoading && state.error.isEmpty() && wear.matchOutfits.isEmpty() }) {
+                label({ "这件衣物还没有加入套装。" }, muted = true)
+            }
+            each({ wear.matchOutfits }) { match ->
+                wardrobeOption({ match.name }, { match.path }, folder = true,
+                    description = { "${match.name} · ${match.path}" }) { state.collections.openMatch(match.id) }
+            }
+            vif({ wear.moreOutfits }) { action({ "加载更多套装" }) { wear.appendMatches(true) } }
+            space(20f)
+            label({ "穿过的搭配" }, 19f, heading = true)
+            space(8f)
+            vif({ !wear.matchLoading && state.error.isEmpty() && wear.matchHistory.isEmpty() }) {
+                label({ "这件衣物还没有已穿记录。" }, muted = true)
+            }
+            each({ wear.matchHistory }) { match ->
+                wardrobeOption({ match.title }, { "${match.position.day} · 已穿" },
+                    description = { "${match.title} · ${match.position.day} · 已穿" }) { wear.inspectMatch(match) }
+            }
+            vif({ wear.moreWorn }) { action({ "加载更多已穿记录" }) { wear.appendMatches(false) } }
         }
     }
 

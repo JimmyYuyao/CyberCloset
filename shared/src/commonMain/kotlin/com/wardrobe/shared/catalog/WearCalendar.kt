@@ -30,6 +30,15 @@ data class WearCalendarPage(val marks: Map<String, Set<WearStatus>>, val entries
 /** 单件衣物的无日期累计和按日期倒序排列的去重历史。 */
 data class WearHistory(val undated: Long, val dates: List<String>)
 
+/** 直接包含衣物的套装及其完整目录路径。 */
+data class OutfitMatch(val id: Long, val name: String, val path: String)
+
+/** 当前历史页的排序位置，日期、创建时间和 ID 都按倒序比较。 */
+data class WornCursor(val day: String, val createdAt: Long, val id: String)
+
+/** 已穿结果行。成员照片在打开详情时加载。 */
+data class WornMatch(val position: WornCursor, val title: String)
+
 /** 一件衣物在保存前的净次数变动、旧次数转出是否可用及当前日是否已计。 */
 data class WearEffect(val delta: Int, val allowsUndated: Boolean, val alreadyDated: Boolean)
 

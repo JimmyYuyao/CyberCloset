@@ -24,6 +24,23 @@ internal class WearStore(private val db: WardrobeDatabase, private val today: ()
         WearHistory(garment(id).undatedWearCount, dates.dates(id))
     }
 
+    /** 在同一目录快照内读取一页套装及祖先路径。 */
+    suspend fun outfitMatches(id: Long, before: Long?, limit: Int): List<OutfitMatch> = db.withTransaction {
+        val rows = dates.outfitMatches(id, before, limit)
+        if (rows.isEmpty()) return@withTransaction emptyList()
+        val tree = GroupHierarchy(wardrobe.groups())
+        rows.map { OutfitMatch(it.id, it.name, tree.path(it.id).joinToString(" / ") { part -> part.name }) }
+    }
+
+    /** 读取可打开的历史记录摘要，不加载成员照片。 */
+    suspend fun wornMatches(id: Long, before: WornCursor?, limit: Int): List<WornMatch> =
+        dates.wornMatches(id, before?.day, before?.createdAt, before?.id, limit).map {
+            WornMatch(WornCursor(it.day, it.createdAt, it.id), it.title)
+        }
+
+    /** 按 ID 获取最新记录和有效成员，供结果跳转和历史复用。 */
+    suspend fun record(id: String): WearEntry? = db.withTransaction { dates.entry(id)?.let { entry(it) } }
+
     /** 提供净次数预览。实际保存还会重新验证旧累计和版本。 */
     suspend fun preview(draft: WearDraft): Map<Long, WearEffect> = db.withTransaction {
         requireDay(draft.day)

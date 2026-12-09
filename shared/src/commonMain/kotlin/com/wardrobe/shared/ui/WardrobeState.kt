@@ -19,7 +19,7 @@ import kotlin.coroutines.CoroutineContext
 internal enum class Screen {
     STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY,
     FILTER, FILTER_TYPES, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_DETAIL, BRAND_EDIT, GROUPS, GROUP_DETAIL, GROUP_EDIT, GROUP_SLOT,
-    GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT, WEAR_CALENDAR, WEAR_EDIT, WEAR_RECORD, WEAR_HISTORY,
+    GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT, WEAR_CALENDAR, WEAR_EDIT, WEAR_RECORD, WEAR_HISTORY, WEAR_MATCHES,
 }
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER }
@@ -81,6 +81,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private val wearLock = Mutex()
     private val brandReadLock = Mutex()
     private var openedFrom = Screen.HOME
+    private var matchDetailOrigin = Screen.HOME
+    private var matchOriginRecord: WearEntry? = null
     private var returnFromEdit = Screen.HOME
     private var returnFromPhoto = Screen.DETAIL
     private var detailPhotoAnchor: Pair<GarmentPhoto?, Int>? = null
@@ -474,6 +476,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     /** 组关系变更后刷新目录排序和当前查询，清除已删除的筛选 ID。 */
     private fun groupChanged(deletedId: Long?) {
+        wear.invalidateMatches()
         if (deletedId != null) {
             filter = filter.copy(groups = filter.groups - deletedId)
             filterDraft = filterDraft.copy(groupIds = filterDraft.groupIds - deletedId)
@@ -585,6 +588,32 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         wear.loadHistory(id)
         pictureIndex = 0
         go(Screen.DETAIL)
+    }
+
+    /** 打开当前衣物的搭配结果并保留其详情返回位置。 */
+    fun openWearMatches() {
+        val item = selected ?: return
+        val nested = (openedFrom == Screen.GROUP_DETAIL && collections.openedFromWearMatches()) ||
+            (openedFrom == Screen.WEAR_RECORD && wear.recordOpenedFromMatches())
+        matchDetailOrigin = if (nested) Screen.HOME else openedFrom
+        matchOriginRecord = wear.current.takeIf { matchDetailOrigin == Screen.WEAR_RECORD }
+        wear.openMatches(item)
+    }
+
+    /** 从结果回到最初查询的衣物详情。 */
+    private fun backFromWearMatches() = execute(blocking = true) {
+        val id = wear.matchSubject?.id ?: return@execute
+        val item = backend.read(id)
+        if (item == null) {
+            go(Screen.HOME)
+        } else {
+            selected = item
+            openedFrom = matchDetailOrigin
+            matchOriginRecord?.let(wear::restoreCalendarRecord)
+            wear.loadHistory(id)
+            pictureIndex = 0
+            go(Screen.DETAIL)
+        }
     }
 
     fun editor(item: Garment? = null) {
@@ -781,6 +810,7 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     /** 提交日期记录后更新衣柜排序及已打开档案。 */
     private suspend fun wearChanged() {
+        wear.invalidateMatches()
         selected?.id?.let { id ->
             selected = backend.read(id)
             if (selected != null) wear.loadHistory(id)
@@ -875,7 +905,10 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     }
 
     /** 切换页面前关闭仅在当前详情页有效的操作菜单。 */
-    fun go(target: Screen) { error = ""; inputProblem = null; detailMenu = false; screen = target }
+    fun go(target: Screen) {
+        error = ""; inputProblem = null; detailMenu = false; screen = target
+        if (target == Screen.WEAR_MATCHES) wear.refreshMatchesIfNeeded()
+    }
 
     /** 优先关闭当前弹层，再按页面来源回退或处理未保存草稿。 */
     fun back() {
@@ -891,7 +924,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             Screen.DETAIL -> go(openedFrom)
             Screen.WEAR_COUNT -> go(Screen.DETAIL)
             Screen.WEAR_CALENDAR -> go(Screen.HOME)
-            Screen.WEAR_RECORD -> go(Screen.WEAR_CALENDAR)
+            Screen.WEAR_RECORD -> wear.backFromRecord()
+            Screen.WEAR_MATCHES -> backFromWearMatches()
             Screen.WEAR_HISTORY -> go(Screen.DETAIL)
             Screen.WEAR_EDIT -> leaveDirectoryForm(wear.dirty(), wear::leave)
             Screen.CATEGORIES, Screen.SETTINGS, Screen.FILTER, Screen.SORT -> go(Screen.HOME)

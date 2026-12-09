@@ -44,6 +44,7 @@ import com.wardrobe.shared.catalog.WearCountChange
 import com.wardrobe.shared.catalog.WearDraft
 import com.wardrobe.shared.catalog.WearEntry
 import com.wardrobe.shared.catalog.WearReceipt
+import com.wardrobe.shared.catalog.WornCursor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -165,6 +166,15 @@ class MainActivity : ComponentActivity() {
 
         /** 读取指定衣物的真实日期。 */
         override suspend fun wearHistory(id: Long) = wear.history(id)
+
+        /** 读取按衣物反查的当前套装与路径。 */
+        override suspend fun outfitMatches(id: Long, before: Long?, limit: Int) = wear.outfitMatches(id, before, limit)
+
+        /** 读取按衣物反查的已穿来源摘要。 */
+        override suspend fun wornMatches(id: Long, before: WornCursor?, limit: Int) = wear.wornMatches(id, before, limit)
+
+        /** 读取记录详情及失效成员快照。 */
+        override suspend fun wearRecord(id: String) = wear.record(id)
 
         /** 读取当前快照的计数预览。 */
         override suspend fun previewWear(draft: WearDraft) = wear.preview(draft)

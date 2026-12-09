@@ -82,12 +82,43 @@ internal class WardrobeCollections(
         private set
     private var garmentGroupId = 0L
     private var groupSelectionBefore = emptySet<Long>()
+    /** 从查询打开套装前的分组位置，避免覆盖调用方原来的详情。 */
+    private data class GroupLocation(val id: Long?, val items: List<GroupMember>, val total: Int, val direct: Boolean)
+    private var beforeWearMatch: GroupLocation? = null
 
     /** 刷新顶层目录并开始一次组导航。 */
-    fun openGroups() = work(true) { groups = backend.groups(); groupOffsets.clear(); go(Screen.GROUPS) }
+    fun openGroups() = work(true) {
+        beforeWearMatch = null
+        groups = backend.groups()
+        groupOffsets.clear()
+        go(Screen.GROUPS)
+    }
 
     /** 显示指定节点及整个分支的第一页。 */
     fun openGroup(id: Long) = work(true) { showGroup(id) }
+
+    /** 从衣物的搭配结果直接打开套装，并保留该结果页作为返回目标。 */
+    fun openMatch(id: Long) = work(true) {
+        val directory = backend.groups()
+        if (directory.none { it.id == id && it.kind == GroupKind.OUTFIT }) throw WardrobeError("这个套装已删除，请刷新结果。")
+        groups = directory
+        beforeWearMatch = GroupLocation(groupId, members, memberTotal, directOnly)
+        showGroup(id)
+    }
+
+    /** 当前套装是否由搭配查询打开。 */
+    fun openedFromWearMatches() = beforeWearMatch != null
+
+    /** 返回结果前还原其它调用入口原有的分组位置。 */
+    private fun returnToWearMatches() {
+        val before = beforeWearMatch ?: return
+        beforeWearMatch = null
+        groupId = before.id?.takeIf { id -> groups.any { it.id == id } }
+        members = if (groupId == null) emptyList() else before.items
+        memberTotal = if (groupId == null) 0 else before.total
+        directOnly = before.direct
+        go(Screen.WEAR_MATCHES)
+    }
 
     /** 从已进入页面的任务中加载节点，保留有意义的返回位置。 */
     private suspend fun showGroup(id: Long) {
@@ -110,6 +141,10 @@ internal class WardrobeCollections(
 
     /** 返回父组。顶层节点返回分组首页。 */
     fun backFromGroup() {
+        if (openedFromWearMatches()) {
+            returnToWearMatches()
+            return
+        }
         val parent = currentGroup?.parentId
         if (parent == null) go(Screen.GROUPS) else openGroup(parent)
     }
@@ -174,7 +209,9 @@ internal class WardrobeCollections(
         groups = backend.groups()
         groupOffsets.remove(id)
         onChange(id)
-        if (parent == null) {
+        if (openedFromWearMatches()) {
+            returnToWearMatches()
+        } else if (parent == null) {
             groupId = null
             go(Screen.GROUPS)
         } else showGroup(parent)

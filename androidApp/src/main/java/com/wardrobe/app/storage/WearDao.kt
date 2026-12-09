@@ -39,6 +39,20 @@ internal data class WearMark(val day: String, val status: String)
 /** 服务于日历的 Room 接口，多步读写由仓储提供事务边界。 */
 @Dao
 internal interface WearDao {
+    /** 通过直接成员索引查找套装，沿 ID 倒序分页。 */
+    @Query("""SELECT g.* FROM group_member m JOIN wardrobe_group g ON g.id=m.groupId
+        WHERE m.garmentId=:garment AND g.kind='OUTFIT' AND (:before IS NULL OR g.id<:before)
+        ORDER BY g.id DESC LIMIT :limit""")
+    suspend fun outfitMatches(garment: Long, before: Long?, limit: Int): List<GroupRow>
+
+    /** 从衣物引用索引读取实穿来源，稳定游标保留同日各来源。 */
+    @Query("""SELECT e.* FROM wear_entry_item i JOIN wear_entry e ON e.id=i.entryId
+        WHERE i.garmentId=:garment AND e.status='WORN' AND (
+            :beforeDay IS NULL OR e.day<:beforeDay OR (e.day=:beforeDay AND (
+                e.createdAt<:beforeTime OR (e.createdAt=:beforeTime AND e.id<:beforeId))))
+        ORDER BY e.day DESC,e.createdAt DESC,e.id DESC LIMIT :limit""")
+    suspend fun wornMatches(garment: Long, beforeDay: String?, beforeTime: Long?, beforeId: String?, limit: Int): List<WearEntryRow>
+
     /** 读取指定自然日的来源，已穿优先，同状态按录入时间显示。 */
     @Query("SELECT * FROM wear_entry WHERE day=:day ORDER BY status DESC, createdAt, id")
     suspend fun entries(day: String): List<WearEntryRow>

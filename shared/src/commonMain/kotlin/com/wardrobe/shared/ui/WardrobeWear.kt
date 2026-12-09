@@ -38,6 +38,24 @@ internal class WardrobeWear(
         private set
     var receipt by pager.observable<WearReceipt?>(null)
         private set
+    var matchSubject by pager.observable<Garment?>(null)
+        private set
+    var matchOutfits by pager.observable(emptyList<OutfitMatch>())
+        private set
+    var matchHistory by pager.observable(emptyList<WornMatch>())
+        private set
+    var moreOutfits by pager.observable(false)
+        private set
+    var moreWorn by pager.observable(false)
+        private set
+    var matchLoading by pager.observable(false)
+        private set
+    var unavailable by pager.observable(emptyList<String>())
+        private set
+    var matchOffset = 0f
+    private var recordBack = Screen.WEAR_CALENDAR
+    private var matchDirty = false
+    private val matchPageSize = 20
     private var original: WearDraft? = null
     private var origin = Screen.WEAR_CALENDAR
     private var confirming = false
@@ -64,7 +82,97 @@ internal class WardrobeWear(
     suspend fun loadHistory(id: Long) { history = backend.wearHistory(id) }
 
     /** 打开已有记录的详情。 */
-    fun inspect(entry: WearEntry) { current = entry; go(Screen.WEAR_RECORD) }
+    fun inspect(entry: WearEntry) { recordBack = Screen.WEAR_CALENDAR; current = entry; go(Screen.WEAR_RECORD) }
+
+    /** 在衣物详情打开反查页。查询失败时留在结果页供重试。 */
+    fun openMatches(item: Garment) {
+        matchSubject = item
+        matchOffset = 0f
+        matchOutfits = emptyList()
+        matchHistory = emptyList()
+        moreOutfits = false
+        moreWorn = false
+        matchLoading = true
+        matchDirty = false
+        go(Screen.WEAR_MATCHES)
+        retryMatches()
+    }
+
+    /** 重新读已加载的范围，保留滚动位置并刷新游标。 */
+    fun retryMatches() = work(true) { loadMatches() }
+
+    /** 从同一查询主体更新两个区段，丢弃已离开的主体结果。 */
+    private suspend fun loadMatches() {
+        val id = matchSubject?.id ?: return
+        val outfitLimit = maxOf(matchPageSize, matchOutfits.size)
+        val wornLimit = maxOf(matchPageSize, matchHistory.size)
+        matchLoading = true
+        try {
+            val outfits = backend.outfitMatches(id, null, outfitLimit + 1)
+            val worn = backend.wornMatches(id, null, wornLimit + 1)
+            if (matchSubject?.id != id) return
+            matchOutfits = outfits.take(outfitLimit)
+            matchHistory = worn.take(wornLimit)
+            moreOutfits = outfits.size > outfitLimit
+            moreWorn = worn.size > wornLimit
+            matchDirty = false
+        } finally {
+            if (matchSubject?.id == id) matchLoading = false
+        }
+    }
+
+    /** 按各区段的最后一条结果继续读取，其他区段保持原列表。 */
+    fun appendMatches(outfits: Boolean) = work(true) {
+        val id = matchSubject?.id ?: return@work
+        if (outfits && moreOutfits) {
+            val next = backend.outfitMatches(id, matchOutfits.lastOrNull()?.id, matchPageSize + 1)
+            matchOutfits = (matchOutfits + next.take(matchPageSize)).distinctBy { it.id }
+            moreOutfits = next.size > matchPageSize
+        } else if (!outfits && moreWorn) {
+            val next = backend.wornMatches(id, matchHistory.lastOrNull()?.position, matchPageSize + 1)
+            matchHistory = (matchHistory + next.take(matchPageSize)).distinctBy { it.position.id }
+            moreWorn = next.size > matchPageSize
+        }
+    }
+
+    /** 选中历史结果时读取最新快照，并记住返回区段的滚动位置。 */
+    fun inspectMatch(match: WornMatch) = work(true) {
+        val entry = backend.wearRecord(match.position.id) ?: throw WardrobeError("这条已穿记录已删除，请刷新结果。")
+        recordBack = Screen.WEAR_MATCHES
+        current = entry
+        go(Screen.WEAR_RECORD)
+    }
+
+    /** 此次历史详情返回来源页，复用编辑器的返回仍回到这条记录。 */
+    fun backFromRecord() = go(recordBack)
+
+    /** 判断当前详情是否由搭配结果打开。 */
+    fun recordOpenedFromMatches() = recordBack == Screen.WEAR_MATCHES
+
+    /** 由普通日历记录打开的衣物结束查询时，恢复原记录目标。 */
+    fun restoreCalendarRecord(entry: WearEntry) {
+        current = entry
+        recordBack = Screen.WEAR_CALENDAR
+    }
+
+    /** 下次回到反查页时重读可能变更过的成员或历史。 */
+    fun invalidateMatches() { matchDirty = true }
+
+    /** 只在存储写入改变过结果时重新读取。 */
+    fun refreshMatchesIfNeeded() {
+        if (matchDirty && !matchLoading) work(false) { loadMatches() }
+    }
+
+    /** 用今日和旧实穿的可用成员开启新草稿，失效项保留说明。 */
+    fun reuse() = work(true) {
+        val id = current?.id ?: return@work
+        val source = backend.wearRecord(id)?.takeIf { it.status == WearStatus.WORN }
+            ?: throw WardrobeError("这条已穿记录已删除，请返回后重试。")
+        current = source
+        val live = source.items.filter { it.garmentId != null }
+        begin(Screen.WEAR_RECORD, WearDraft(backend.newWearId(), today(), WearStatus.WORN, live.map { it.key }),
+            live, "来自「${source.title}」", unavailableNames = source.items.filter { it.garmentId == null }.map { it.name })
+    }
 
     /** 从日历、衣物或套装开始预填草稿。 */
     fun start(from: Screen, item: Garment? = null, outfit: WardrobeGroup? = null) = work(true) {
@@ -101,12 +209,16 @@ internal class WardrobeWear(
     }
 
     /** 初始化页面后保留独立的原草稿供退出判断。 */
-    private suspend fun begin(from: Screen, value: WearDraft, items: List<WearItem>, name: String, confirm: Boolean = false) {
+    private suspend fun begin(
+        from: Screen, value: WearDraft, items: List<WearItem>, name: String,
+        confirm: Boolean = false, unavailableNames: List<String> = emptyList(),
+    ) {
         known = items.associateBy { it.key }
         original = value
         origin = from
         confirming = confirm
         title = name
+        unavailable = unavailableNames
         query = ""
         candidates = emptyList()
         draft = value

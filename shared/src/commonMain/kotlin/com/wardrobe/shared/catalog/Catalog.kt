@@ -149,6 +149,15 @@ interface WardrobeBackend {
     /** 返回衣物当前无日期累计和已穿日期。衣物不存在时抛出可显示的错误。 */
     suspend fun wearHistory(id: Long): WearHistory
 
+    /** 查询直接包含衣物 [id] 的套装，降序读取小于 [before] 的 ID。空游标从第一条开始。 */
+    suspend fun outfitMatches(id: Long, before: Long?, limit: Int): List<OutfitMatch>
+
+    /** 分页读取衣物 [id] 的已穿来源。空 [before] 从最新记录开始，[limit] 为最多条数。 */
+    suspend fun wornMatches(id: Long, before: WornCursor?, limit: Int): List<WornMatch>
+
+    /** 读取稳定 ID 对应的记录及当前仍有效的档案。记录消失时返回空。 */
+    suspend fun wearRecord(id: String): WearEntry?
+
     /** 用保存前的实际引用计算草稿对每件衣物的影响，不写入存储。 */
     suspend fun previewWear(draft: WearDraft): Map<Long, WearEffect>
 

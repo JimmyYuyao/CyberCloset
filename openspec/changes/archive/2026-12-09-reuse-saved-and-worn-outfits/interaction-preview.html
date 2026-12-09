@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberCloset · 从单件找搭配</title>
+<style>
+:root{color-scheme:light;--bg:#e9e3d6;--surface:#f6f1e7;--card:#fffcf5;--ink:#292a22;--muted:#5e6255;--accent:#3a503d;--line:#cec4b2;--soft:#e5ebdf;--warn:#f1e0d3;--serif:Georgia,"Songti SC",SimSun,serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.5 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+h1,h2,h3,p{margin:0}
+button,input{font:inherit}
+button,a{touch-action:manipulation}
+button{min-height:48px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.55rem .8rem;cursor:pointer}
+button:disabled{cursor:default;opacity:.55}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #8a552f;outline-offset:3px}
+a{color:var(--accent)}
+.layout{display:grid;grid-template-columns:minmax(230px,1fr) minmax(365px,440px);gap:clamp(2rem,8vw,8rem);max-width:1110px;margin:auto;padding:2rem 2.6rem;align-items:start}
+.review{padding:1.3rem 0}
+.brand{color:var(--accent);font-weight:750;letter-spacing:.07em}
+.review h1{margin:1.3rem 0 .8rem;font:normal clamp(2.3rem,4.8vw,4.15rem)/1.15 var(--serif)}
+.review>p{color:var(--muted);max-width:24em}
+.menu{display:grid;gap:9px;margin:1.35rem 0}
+.menu button{text-align:left;font-weight:650;background:#f0eadc}
+.links{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem;font-size:.875rem}
+.phone{background:var(--surface);border:1px solid #bfb6a5;border-radius:24px;overflow:hidden;min-width:0;box-shadow:0 15px 40px #403c2317}
+.top{display:flex;align-items:center;min-height:60px;padding:7px 15px;border-bottom:1px solid var(--line);gap:12px;background:var(--card)}
+.top button{flex:none}
+.top span{min-width:0;color:var(--accent);font-weight:650;overflow-wrap:anywhere}
+.body{min-height:590px;padding:1.06rem 1rem}
+.title{font:normal 2.1rem/1.15 var(--serif);margin-bottom:.5rem;overflow-wrap:anywhere}
+.hint,.path{color:var(--muted);font-size:.86rem;overflow-wrap:anywhere}
+.eyebrow{color:var(--muted);margin-bottom:.28rem;font-size:.85rem}
+.section{margin:1.2rem 0}
+.section h3{font:normal 1.26rem var(--serif);margin-bottom:.6rem}
+.stack{display:grid;gap:9px}
+.card,.item{display:flex;align-items:center;gap:10px;text-align:left;width:100%;min-width:0}
+.card strong,.item strong{display:block;overflow-wrap:anywhere}
+.card>span:nth-child(2),.item .info{flex:1;min-width:0}
+.card .arrow{flex:none;color:var(--accent);font-size:1.2rem}
+.thumb{inline-size:54px;block-size:60px;flex:none;object-fit:cover;display:block;border-radius:8px;background:#ebe3d3}
+.thumb.placeholder{object-fit:contain;padding:5px}
+.item{padding:.65rem;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.item input{width:20px;height:20px;flex:none;accent-color:var(--accent)}
+.badge{font-size:.78rem;font-weight:700;color:var(--accent)}
+.missing{padding:.76rem 1rem;background:var(--warn);border-radius:9px;margin:.9rem 0;color:#674432}
+.bottom{padding:.75rem 1rem;background:var(--card);border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:9px}
+.bottom button{flex:1;min-width:min(100%,128px)}
+.primary{color:white;background:var(--accent);border-color:var(--accent);font-weight:750}
+.date{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin:.85rem 0}
+.date input{max-width:100%;min-height:48px;padding:.35rem .5rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.empty{border:1px dashed #a49a86;border-radius:10px;padding:.7rem;color:var(--muted)}
+.ok{padding:.9rem;background:var(--soft);border-radius:10px;margin:1rem 0}
+@media(max-width:760px){
+ .layout{display:flex;flex-direction:column;align-items:center;gap:0;padding:0}
+ .phone{order:-1;width:min(100%,440px);border-radius:0}
+ .review{width:min(100%,440px);padding:1rem}
+ .review h1{font-size:2rem;margin:.6rem 0}
+ .body{min-height:0}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside class="review">
+  <p class="brand">CyberCloset</p>
+  <h1>从单件找搭配</h1>
+  <p>看看一件衣物现在在哪些套装，也能把以前穿过的组合再用一次。</p>
+  <nav class="menu" aria-label="原型演示入口">
+    <button data-action="garment">从衣物详情开始</button>
+    <button data-action="routes">查看当前套装和历史</button>
+    <button data-action="old" data-id="winter">体验旧衣物已移除</button>
+    <button data-action="reset">重置演示数据</button>
+  </nav>
+  <p class="hint">演示日期为 2026 年 12 月 8 日。</p>
+  <div class="links"><a href="proposal.md">OpenSpec 提案</a><a href="research-and-review.md">调研与规则</a></div>
+</aside>
+<main class="phone" id="phone" aria-label="手机界面原型"></main>
+</div>
+<script>
+'use strict';
+const phone = document.querySelector('#phone');
+const today = '2026-12-08';
+const assets = (location.pathname.includes('/archive/') ? '../../../../' : '../../../') + 'androidApp/src/main/res/drawable-nodpi/';
+const garments = {
+  shirt: {name:'奶白亚麻衬衫', image:'wardrobe_sample.jpg', kind:'衬衣'},
+  jeans: {name:'深蓝直筒牛仔裤', kind:'长裤'},
+  shoe: {name:'深棕乐福鞋', kind:'鞋'},
+  bag: {name:'帆布托特包', kind:'包'},
+};
+const outfits = [
+  {id:'office', name:'通勤搭配', path:'工作 / 冬季 / 通勤搭配', items:['shirt','jeans','shoe']},
+  {id:'weekend', name:'通勤搭配', path:'出游 / 城市漫步 / 通勤搭配', items:['shirt','bag']},
+];
+const history = [
+  {id:'winter', name:'周五通勤', date:'2026-12-04', items:['shirt','shoe'], missing:['灰色羊毛长裤']},
+  {id:'coffee', name:'周日看展', date:'2026-11-29', items:['shirt','bag'], missing:[]},
+];
+let state;
+function reset() {
+  state = { page:'routes', selected:'winter', date:today, picked:[], saved:null, error:'' };
+  render();
+}
+function btn(label, name, extra = '', style = '') {
+  return '<button type="button" data-action="' + name + '" class="' + style + '" ' + extra + '>' + label + '</button>';
+}
+function thumb(id) {
+  const image = garments[id].image;
+  return '<img alt="" class="thumb '+ (image ? '' : 'placeholder') + '" src="' + assets +
+    (image || 'wardrobe_member_photo_placeholder.png') + '">';
+}
+function bar(title, target) {
+  return '<header class="top">' + btn('‹ 返回',target) + '<span>' + title + '</span></header>';
+}
+function card(title, subtitle, id, action, first) {
+  return btn(thumb(first) + '<span><strong>' + title + '</strong><span class="path">' + subtitle +
+    '</span></span><span class="arrow" aria-hidden="true">›</span>',action,'data-id="' + id + '"','card');
+}
+function section(title, rows, empty) {
+  return '<section class="section"><h3>' + title + '</h3>' + (rows.length ?
+    '<div class="stack">' + rows.join('') + '</div>' : '<p class="empty">' + empty + '</p>') + '</section>';
+}
+function itemRow(id) {
+  return '<div class="item">' + thumb(id) + '<div class="info"><strong>' + garments[id].name +
+    '</strong><span class="path">' + garments[id].kind + '</span></div></div>';
+}
+function garment() {
+  return bar('衣物详情','routes') + '<div class="body"><h2 class="title">' + garments.shirt.name +
+    '</h2><div class="item">' + thumb('shirt') + '<span class="path">已记录的衣物</span></div>' +
+    section('搭配',[btn('搭过哪些','routes','','primary')],'') + '</div>';
+}
+function routes() {
+  return bar('搭过哪些','garment') + '<div class="body"><p class="eyebrow">衣物</p><h2 class="title">' + garments.shirt.name + '</h2>' +
+    section('当前套装',outfits.map(outfit => card(outfit.name,outfit.path,outfit.id,'outfit',outfit.items[0])),
+            '这件衣物还没有加入套装。') +
+    section('穿过的搭配',history.map(record => card(record.name,record.date + ' · 已穿',record.id,'old',record.items[0])),
+            '这件衣物还没有已穿记录。') + '</div>';
+}
+function outfit() {
+  const entry = outfits.find(item => item.id === state.selected);
+  return bar('套装详情','routes') + '<div class="body"><h2 class="title">' + entry.name +
+    '</h2><p class="hint">' + entry.path + '</p>' + section('当前成员',entry.items.map(itemRow),'这个套装还没有衣物。') + '</div>';
+}
+function old() {
+  const entry = history.find(item => item.id === state.selected);
+  return bar('已穿记录','routes') + '<div class="body"><p class="eyebrow">' + entry.date + ' · 已穿</p><h2 class="title">' +
+    entry.name + '</h2>' + section('当时穿的衣物',entry.items.map(itemRow),'') + (entry.missing.length ?
+    '<p class="missing">已移除档案 · ' + entry.missing.join('、') + '</p>' : '') + '</div><footer class="bottom">' +
+    btn('再记一次','reuse','','primary') + '</footer>';
+}
+function editor() {
+  const entry = history.find(item => item.id === state.selected);
+  const plan = state.date > today;
+  const rows = Object.entries(garments).map(([id, item]) =>
+    '<label class="item"><input type="checkbox" data-member="' + id + '" ' + (state.picked.includes(id) ? 'checked' : '') + '>' +
+    thumb(id) + '<span class="info"><strong>' + item.name + '</strong><span class="path">' + (
+      !state.picked.includes(id) ? item.kind : plan ? '计划不计次数' :
+      state.date === today && id === 'shirt' ? '同日已计' : '增加 1 次') + '</span></span></label>');
+  return bar('再记一次','back-old') + '<div class="body"><h2 class="title">确认这次穿搭</h2><p class="hint">来自「' +
+    entry.name + '」</p><div class="date"><label for="wear-date">穿搭日期</label><input id="wear-date" type="date" value="' +
+    state.date + '"></div>' + (entry.missing.length ? '<p class="missing">已移除 · ' + entry.missing.join('、') +
+    '。你可以从下方另选衣物。</p>' : '') + section('所选衣物 · ' + state.picked.length + ' 件',rows,'衣柜暂无衣物。') +
+    '</div><footer class="bottom">' + btn(plan ? '保存计划' : '确认已穿','save',
+    state.picked.length ? '' : 'disabled','primary') + '</footer>';
+}
+function saved() {
+  const record = state.saved;
+  if (!record) return routes();
+  return bar('穿搭日历','routes') + '<div class="body"><h2 class="title">' + record.date + '</h2><p class="ok" role="status">' +
+    (record.plan ? '已保存计划，穿着次数保持原值。' :
+      '已保存穿着记录。' + (record.shared ? '奶白亚麻衬衫今天已经记过，仍只计一次。' : '')) + '</p>' +
+    section(record.plan ? '计划' : '已穿',record.items.map(itemRow),'') + '</div>' +
+    '<footer class="bottom">' + (record.plan ? '' : btn('撤销','undo')) + btn('返回搭配列表','routes','','primary') + '</footer>';
+}
+function render() {
+  const pages = { garment, routes, outfit, old, editor, saved };
+  phone.innerHTML = pages[state.page]();
+}
+function visit(page) {
+  state.page = page;
+  render();
+  phone.querySelector('.top button')?.focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+document.addEventListener('click',event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const {action,id} = button.dataset;
+  switch (action) {
+    case 'reset': reset(); break;
+    case 'garment': case 'routes': visit(action); break;
+    case 'outfit': case 'old': state.selected=id; visit(action); break;
+    case 'back-old': visit('old'); break;
+    case 'reuse':
+      state.date = today;
+      state.picked = [...history.find(item => item.id === state.selected).items];
+      visit('editor');
+      break;
+    case 'save':
+      if (!state.picked.length) return;
+      state.saved = {date:state.date, items:[...state.picked], plan:state.date>today,
+        shared:state.date===today && state.picked.includes('shirt')};
+      visit('saved');
+      break;
+    case 'undo': state.saved=null; visit('old'); break;
+  }
+});
+phone.addEventListener('change',event => {
+  const target = event.target;
+  const member = target.dataset.member;
+  if (target.id === 'wear-date' && target.value) state.date = target.value;
+  if (member) state.picked = target.checked ? [...state.picked,member] : state.picked.filter(id => id !== member);
+  render();
+  phone.querySelector(member ? '[data-member="' + member + '"]' : '#wear-date')?.focus({preventScroll:true});
+});
+reset();
+</script>
+</body>
+</html>
