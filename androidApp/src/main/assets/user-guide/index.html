@@ -8,8 +8,8 @@ h1,h2{line-height:1.35}nav,section{padding:16px;margin:16px 0;background:#fff;bo
 li{margin:8px 0}a{color:#643e85;text-underline-offset:.2em}figure{margin:16px 0}
 img{display:block;max-width:100%;height:auto;max-height:44em;border-radius:8px}figcaption{margin-top:8px;color:#56445d}
 </style></head>
-<body><h1>CyberCloset 使用教程</h1><p>适用版本 0.6.0。你可以按图文步骤录入和查找衣物、用日历记录和复用穿搭、核对金额，或备份衣柜并更新应用。</p>
-<nav id="contents"><h2>章节</h2><ul><li><a href="#home">入门</a></li><li><a href="#editor">衣物档案</a></li><li><a href="#album">照片与封面</a></li><li><a href="#brands">种类与品牌分类</a></li><li><a href="#filters">搜索和筛选</a></li><li><a href="#groups">分组与套装</a></li><li><a href="#spending">购入统计</a></li><li><a href="#wear-calendar">穿搭日历</a></li><li><a href="#cost">穿着与成本</a></li><li><a href="#themes">外观</a></li><li><a href="#backup">备份、恢复与更新</a></li></ul></nav>
+<body><h1>CyberCloset 使用教程</h1><p>适用版本 0.7.0。你可以按图文步骤录入和查找衣物、用日历记录穿搭、查看衣柜统计，或备份衣柜并更新应用。</p>
+<nav id="contents"><h2>章节</h2><ul><li><a href="#home">入门</a></li><li><a href="#editor">衣物档案</a></li><li><a href="#album">照片与封面</a></li><li><a href="#brands">种类与品牌分类</a></li><li><a href="#filters">搜索和筛选</a></li><li><a href="#groups">分组与套装</a></li><li><a href="#spending">购入统计</a></li><li><a href="#statistics">衣柜统计</a></li><li><a href="#wear-calendar">穿搭日历</a></li><li><a href="#cost">穿着与成本</a></li><li><a href="#themes">外观</a></li><li><a href="#backup">备份、恢复与更新</a></li></ul></nav>
 <section id="home"><h2>入门</h2>
 <ol><li>打开 CyberCloset。底部的「衣柜」用于查找和打开单件衣物，「分类」管理目录，「设置」调整外观、备份和更新。</li><li>在衣柜输入名称的一部分，可缩小列表范围。点一件衣物可打开详情。点「＋ 添加衣物」开始录入；空衣柜时使用「添加第一件衣物」。</li></ol>
 <figure><img src="home.png" alt="衣柜首页和底部导航"><figcaption>衣柜首页和底部导航</figcaption></figure>
@@ -73,6 +73,35 @@ img{display:block;max-width:100%;height:auto;max-height:44em;border-radius:8px}f
 </ol>
 <figure><img src="spending.png" alt="两个重叠分组去重后有四件衣物，已记录金额 ¥330.00，已知购入总价 ¥300.00"><figcaption>统计页分别显示已知总价、等待补录的尾款及其定金、价格未填件数。</figcaption></figure>
 <figure><img src="nested-spending.png" alt="购入统计选择两个重叠分组后显示两件衣物和 ¥300.00"><figcaption>父组和第四层子组同时统计，两个档案各计一次。</figcaption></figure>
+<a href="#contents">返回目录</a></section>
+<section id="statistics"><h2>衣柜统计</h2>
+<ol>
+<li>在衣柜点「衣柜统计」。点「统计范围」选择全衣柜或一个分组。选分组时包含所有后代的成员，同一件衣物在这个范围只计一次。</li>
+<li>点「统计类别」，可查看品牌、衣物种类和主风格。用「统计指标」切换衣物件数、已记录金额、累计穿着或近 30／90 天记穿。点图例进入衣物明细，可从品牌明细点「查看品牌分类」。</li>
+<li>点「分组对比」查看不同分支。条形按每个分支内的去重值绘制。点一条可进入该分支。点「归组情况」可查看衣物直接加入零个、一个或多个普通组的比例。</li>
+</ol>
+<figure><img alt="衣柜统计的品牌环形图，中央显示总件数，图例列出品牌及百分比" src="statistics-brand.png"/><figcaption>品牌环形图的圆心显示合计。点图例查看对应衣物。</figcaption></figure>
+
+<figure><img alt="分组对比页用条形显示每个分支的衣物件数" src="statistics-groups.png"/><figcaption>分组可分别查看。进入一个分支时，同件衣物在这个范围只计一次。</figcaption></figure>
+
+<h3>查看穿着次数和购入价格</h3>
+<ol>
+<li>在「统计类别」点「穿着次数分布」，查看 0 次、1–4 次、5–9 次、10–19 次、20 次及以上分别有多少件衣物。0 次表示档案目前没有累计次数。</li>
+<li>点「购入价格分布」，查看已知购入总价的区间。明确登记的零元计入最低档。「尾款待补录」和「未填价格」各有一行。切换到按品牌等类别统计「已记录金额」时，登记的定金也计入金额。</li>
+<li>点一个价格档位打开明细，可按「穿着次数从少到多」或「单次穿着成本从高到低」排序。只有总价已知且记录了至少一次穿着的衣物能计算单次成本。</li>
+</ol>
+<p>累计穿着包含无日期累计。近 30／90 天只统计带日期的实际穿着，同一件衣物同一天只计一件次，日期范围包含今天。</p>
+<figure><img alt="穿着次数环形图按累计次数分档，并显示每个档位的件数" src="statistics-wear.png"/><figcaption>选择穿着次数档位，查看其中有哪些衣物。</figcaption></figure>
+
+<figure><img alt="购入价格环形图显示价格档位和未填价格的衣物件数" src="statistics-price.png"/><figcaption>选一个价格档位，在明细里核对累计穿着和单次成本。</figcaption></figure>
+
+<h3>设置主风格</h3>
+<ol>
+<li>在衣物编辑页展开「档案资料」，点「主风格」。选一个已有名称或输入新名称，点「确认主风格」后保存衣物。</li>
+<li>要批量设置，在「衣柜统计」把「统计类别」切到「主风格」，点「批量设置主风格」。勾选衣物，点底部「设置主风格」，输入或选择名称后点「应用到所选衣物」。「清除主风格」可清空标注，再按同一个入口确认。</li>
+<li>回到「主风格」统计图，确认选中的衣物出现在相应风格下。旧版衣物初始显示「未标注」。完整备份会携带已保存的主风格。</li>
+</ol>
+<figure><img alt="批量主风格页列出已选衣物件数、风格名称输入框和应用按钮" src="statistics-style.png"/><figcaption>填写或选择主风格后，点「应用到所选衣物」。</figcaption></figure>
 <a href="#contents">返回目录</a></section>
 <section id="wear-calendar"><h2>穿搭日历</h2>
 <ol>

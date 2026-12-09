@@ -67,6 +67,7 @@ internal data class GarmentRow(
     val brandId: Long? = null,
     val seriesId: Long? = null,
     @ColumnInfo(defaultValue = "0") val undatedWearCount: Long = 0,
+    val mainStyle: String? = null,
 )
 
 @Entity(
@@ -287,6 +288,20 @@ internal interface WardrobeDao {
     /** 删除档案，关联的数据库记录由外键清除。 */
     @Query("DELETE FROM garment WHERE id = :id") suspend fun deleteGarment(id: Long)
 
+    /** 用同一快照读取统计必要字段和每件衣物的封面键。 */
+    @Query("""SELECT g.id,g.name,g.categoryId,g.brandId,g.seriesId,g.mainStyle,g.priceMode,
+        g.full,g.deposit,g.balance,g.wearCount,p.photoKey
+        FROM garment g LEFT JOIN photo p ON p.garmentId=g.id AND p.position=0 ORDER BY g.id""")
+    suspend fun statisticsGarments(): List<StatisticsGarmentRow>
+
+    /** 读取已经分配给档案的主风格，供录入时复用。 */
+    @Query("SELECT DISTINCT mainStyle FROM garment WHERE mainStyle IS NOT NULL ORDER BY mainStyle")
+    suspend fun mainStyles(): List<String>
+
+    /** 更新选中档案的风格及更新时间，返回匹配的档案件数。 */
+    @Query("UPDATE garment SET mainStyle = :style, updatedAt = :time WHERE id IN (:ids)")
+    suspend fun updateMainStyle(ids: List<Long>, style: String?, time: Long): Int
+
     /** 清除档案的旧照片引用，供同一事务替换。 */
     @Query("DELETE FROM photo WHERE garmentId = :id") suspend fun clearPhotos(id: Long)
 
@@ -308,7 +323,7 @@ internal interface WardrobeDao {
 
 @Database(entities = [CategoryRow::class, BrandRow::class, GarmentRow::class, PhotoRow::class, ColorRow::class,
     CatalogMetadata::class, AppearancePreference::class, GroupRow::class, GroupMemberRow::class,
-    WearEntryRow::class, WearItemRow::class, WearDayRow::class], version = 6)
+    WearEntryRow::class, WearItemRow::class, WearDayRow::class], version = 7)
 internal abstract class WardrobeDatabase : RoomDatabase() {
     abstract fun wardrobe(): WardrobeDao
 
@@ -394,10 +409,18 @@ internal abstract class WardrobeDatabase : RoomDatabase() {
             }
         }
 
+        /** 保留既有档案及引用，把既有衣物保留为未标注。 */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            /** 仅增加可空的主风格字段。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE garment ADD COLUMN mainStyle TEXT")
+            }
+        }
+
         /** 以相同的非破坏迁移链打开正式库及有独立文件名的验收库。 */
         fun create(context: Context, databaseName: String): WardrobeDatabase =
             Room.databaseBuilder(context.applicationContext, WardrobeDatabase::class.java, databaseName)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build()
 
         /** 获取应用正式衣柜的数据库单例。 */
         fun open(context: Context): WardrobeDatabase = instance ?: synchronized(this) {

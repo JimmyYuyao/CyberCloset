@@ -19,6 +19,7 @@ import com.wardrobe.shared.catalog.normalizedName
 import com.wardrobe.shared.catalog.GROUP_DEPTH_LIMIT
 import com.wardrobe.shared.catalog.WardrobeError
 import com.wardrobe.shared.catalog.validWearDay
+import com.wardrobe.shared.catalog.validatedMainStyle
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,7 +81,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
         val sourceVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         val files = mediaNames(rows)
         val json = rows.toString().toByteArray(Charsets.UTF_8)
-        val manifest = JSONObject().put("format", "CyberCloset").put("version", 4)
+        val manifest = JSONObject().put("format", "CyberCloset").put("version", 5)
             .put("exportedAt", exportedAt).put("applicationVersion", sourceVersion)
             .put("records", sha256(json.inputStream()))
         val digests = JSONObject()
@@ -146,7 +147,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             if (!seen.containsAll(recordFiles)) throw BackupRejected("此文件缺少衣柜备份清单。")
             val manifest = JSONObject(File(stage, "manifest.json").readText())
             val version = manifest.getInt("version")
-            if (manifest.getString("format") != "CyberCloset" || version !in 1..4) {
+            if (manifest.getString("format") != "CyberCloset" || version !in 1..5) {
                 throw BackupRejected("此备份格式或版本不受支持。")
             }
             val records = File(stage, "wardrobe.json")
@@ -155,6 +156,7 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             if (version == 1) upgradeLegacyRecords(rows)
             if (version == 2) upgradeFlatGroups(rows)
             if (version < 4) upgradeWearRecords(rows)
+            if (version < 5) upgradeMainStyles(rows)
             val files = mediaNames(rows)
             val checks = manifest.getJSONObject("photos")
             if (files.toSet() != checks.keys().asSequence().toSet() ||
@@ -221,6 +223,16 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             item.put("undatedWearCount", item.get("wearCount"))
         }
         for (table in wearTables) rows.put(table, JSONArray())
+    }
+
+    /** 旧备份在摘要通过后补入空主风格，保留原始文件。 */
+    private fun upgradeMainStyles(rows: JSONObject) {
+        val garments = rows.rows("garment")
+        for (index in 0 until garments.length()) {
+            val garment = garments.getJSONObject(index)
+            if (garment.has("mainStyle")) throw BackupRejected("旧版备份包含未知的主风格字段。")
+            garment.put("mainStyle", JSONObject.NULL)
+        }
     }
 
     /** 校验过摘要的平面组原样迁移到顶层。 */
@@ -408,6 +420,14 @@ internal class WardrobeBackup(private val context: Context, private val store: W
             "SELECT 1 FROM garment_color WHERE color NOT IN ('BLACK','WHITE','GRAY','RED','PINK','ORANGE','YELLOW','GREEN','BLUE','PURPLE','BROWN','BEIGE')",
         )
         for (query in checks) if (sql.query("$query LIMIT 1").use { it.moveToFirst() }) throw BackupRejected("备份包含无效的衣柜记录。")
+        sql.query("SELECT DISTINCT mainStyle FROM garment WHERE mainStyle IS NOT NULL").use { cursor ->
+            while (cursor.moveToNext()) {
+                val style = cursor.getString(0)
+                if (runCatching { validatedMainStyle(style) }.getOrNull() != style) {
+                    throw BackupRejected("备份包含无效的主风格。")
+                }
+            }
+        }
         for (table in listOf("category", "wardrobe_group")) {
             sql.query("SELECT name,nameKey FROM $table").use { cursor ->
                 while (cursor.moveToNext()) if (normalizedName(cursor.getString(0)) != cursor.getString(1)) {

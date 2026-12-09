@@ -39,6 +39,11 @@ internal data class WearMark(val day: String, val status: String)
 /** 服务于日历的 Room 接口，多步读写由仓储提供事务边界。 */
 @Dao
 internal interface WearDao {
+    /** 从唯一自然日行统计指定 30 日与 90 日区间，只纳入截止日本身及以前。 */
+    @Query("""SELECT garmentId, SUM(CASE WHEN day>=:start30 THEN 1 ELSE 0 END) AS days30, COUNT(*) AS days90
+        FROM wear_day WHERE day>=:start90 AND day<=:endDay GROUP BY garmentId""")
+    suspend fun statisticsDates(start30: String, start90: String, endDay: String): List<StatisticsWearRow>
+
     /** 通过直接成员索引查找套装，沿 ID 倒序分页。 */
     @Query("""SELECT g.* FROM group_member m JOIN wardrobe_group g ON g.id=m.groupId
         WHERE m.garmentId=:garment AND g.kind='OUTFIT' AND (:before IS NULL OR g.id<:before)

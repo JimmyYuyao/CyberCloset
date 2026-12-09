@@ -112,7 +112,7 @@ class BrandAndBackupTest {
                     val photos = (1..5).map(::createPhoto)
                     val id = store.save(Garment(name = "换机样衣", categoryId = category, brandId = brand.id,
                         seriesId = series, notes = "测试备注", price = Price(PriceMode.FULL, full = 10000),
-                        size = "M", photos = photos)).first
+                        size = "M", photos = photos, mainStyle = "复古")).first
                     store.updateWearCount(id, WearCountChange.Set(3))
                     val wear = WearStore(source) { "2026-12-08" }
                     val dated = com.wardrobe.shared.catalog.WearDraft(java.util.UUID.randomUUID().toString(), "2026-12-07",
@@ -133,6 +133,7 @@ class BrandAndBackupTest {
                     assertEquals(2, pending.summary.groups)
                     service.restore(pending)
                     val after = restored.read(id)!!
+                    assertEquals("复古", after.mainStyle)
                     val restoredWear = WearStore(target) { "2026-12-08" }
                     assertEquals(listOf("2026-12-07"), restoredWear.history(id).dates)
                     assertEquals(2L, restoredWear.history(id).undated)
@@ -172,6 +173,15 @@ class BrandAndBackupTest {
                     val contradictory = File(workspace, "contradictory.zip")
                     rewriteArchive(archive, contradictory, 4) { it.put("wear_day", org.json.JSONArray()) }
                     assertTrue(runCatching { service.prepare(Uri.fromFile(contradictory)) }.isFailure)
+                    val invalidStyle = File(workspace, "invalid-style.zip")
+                    rewriteArchive(archive, invalidStyle, 5) {
+                        it.getJSONArray("garment").getJSONObject(0).put("mainStyle", " ")
+                    }
+                    assertTrue(runCatching { service.prepare(Uri.fromFile(invalidStyle)) }.isFailure)
+                    val previousStyle = File(workspace, "v4.zip")
+                    rewriteArchive(archive, previousStyle, 4) {}
+                    service.restore(service.prepare(Uri.fromFile(previousStyle)))
+                    assertNull(restored.read(id)?.mainStyle)
                     assertEquals(2L, restoredWear.history(id).undated)
                     restoredWear.delete(restoredWear.calendar("2026-12-07").entries.single())
                     assertEquals(3L, restoredWear.history(id).undated)
@@ -219,9 +229,12 @@ class BrandAndBackupTest {
     private fun rewriteArchive(current: File, outputFile: File, version: Int, transform: (JSONObject) -> Unit) {
         ZipFile(current).use { input ->
             val records = JSONObject(input.getInputStream(input.getEntry("wardrobe.json")).bufferedReader().use { it.readText() })
+            val garments = records.getJSONArray("garment")
+            if (version < 5) {
+                for (index in 0 until garments.length()) garments.getJSONObject(index).remove("mainStyle")
+            }
             if (version < 4) {
                 for (table in listOf("wear_entry", "wear_entry_item", "wear_day")) records.remove(table)
-                val garments = records.getJSONArray("garment")
                 for (index in 0 until garments.length()) garments.getJSONObject(index).remove("undatedWearCount")
             }
             transform(records)

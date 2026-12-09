@@ -20,6 +20,7 @@ internal enum class Screen {
     STARTUP, HOME, CATEGORIES, SETTINGS, THEMES, DETAIL, EDIT, PICK_CATEGORY, NEW_CATEGORY, EDIT_CATEGORY, MOVE_CATEGORY,
     FILTER, FILTER_TYPES, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_DETAIL, BRAND_EDIT, GROUPS, GROUP_DETAIL, GROUP_EDIT, GROUP_SLOT,
     GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT, WEAR_CALENDAR, WEAR_EDIT, WEAR_RECORD, WEAR_HISTORY, WEAR_MATCHES,
+    STATISTICS, STATISTICS_PICKER, STATISTICS_ITEMS, MAIN_STYLE,
 }
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER }
@@ -88,6 +89,14 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     private var detailPhotoAnchor: Pair<GarmentPhoto?, Int>? = null
     val collections = WardrobeCollections(backend, pager, scope, ::go, ::execute, ::groupChanged)
     val wear = WardrobeWear(backend, pager, scope, ::go, ::execute, ::wearChanged)
+    val statistics = WardrobeStatistics(backend, pager, scope, ::go)
+    var mainStyleDraft by pager.observable("")
+    var knownMainStyles by pager.observable(emptyList<String>())
+        private set
+    var bulkMainStyle by pager.observable(false)
+        private set
+    var styleInputRevision by pager.observable(0)
+        private set
 
     var screen by pager.observable(Screen.STARTUP)
         private set
@@ -657,6 +666,35 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
 
     fun updateGarment(update: (Garment) -> Garment) = updateDraft { it.copy(garment = update(it.garment)) }
 
+    /** 为单件档案或批量照片选择读取可复用的主风格。 */
+    fun editMainStyle(bulk: Boolean) = execute(blocking = true) {
+        if (bulk && collections.selection.isEmpty()) throw WardrobeError("请至少选择一件衣物。")
+        bulkMainStyle = bulk
+        knownMainStyles = backend.mainStyles()
+        mainStyleDraft = if (bulk) "" else draft?.garment?.mainStyle.orEmpty()
+        go(Screen.MAIN_STYLE)
+    }
+
+    /** 快速选择已有风格或者清空输入，同时回填编辑框。 */
+    fun pickMainStyle(label: String) {
+        mainStyleDraft = label
+        styleInputRevision++
+    }
+
+    /** 单件先更新编辑草稿，批量操作在明确确认后一次提交。 */
+    fun confirmMainStyle() = execute(blocking = true) {
+        val label = validatedMainStyle(mainStyleDraft)
+        if (bulkMainStyle) {
+            backend.saveMainStyle(collections.selection, label)
+            collections.leaveSelection()
+            statistics.load()
+            refresh()
+        } else {
+            updateGarment { it.copy(mainStyle = label) }
+            go(Screen.EDIT)
+        }
+    }
+
     fun draftDate() = execute {
         val date = backend.chooseDate(draft?.garment?.purchasedOn) ?: return@execute
         updateGarment { it.copy(purchasedOn = date) }
@@ -921,7 +959,10 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         if (detailMenu) { detailMenu = false; return }
         when (screen) {
             Screen.STARTUP, Screen.HOME -> backend.close()
-            Screen.DETAIL -> go(openedFrom)
+            Screen.DETAIL -> {
+                go(openedFrom)
+                if (openedFrom == Screen.STATISTICS_ITEMS) statistics.load()
+            }
             Screen.WEAR_COUNT -> go(Screen.DETAIL)
             Screen.WEAR_CALENDAR -> go(Screen.HOME)
             Screen.WEAR_RECORD -> wear.backFromRecord()
@@ -941,6 +982,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
                 go(categoryEditorOrigin)
             }
             Screen.GROUPS, Screen.SPENDING -> go(Screen.HOME)
+            Screen.STATISTICS -> statistics.back()
+            Screen.STATISTICS_PICKER, Screen.STATISTICS_ITEMS -> go(Screen.STATISTICS)
+            Screen.MAIN_STYLE -> go(if (bulkMainStyle) Screen.GARMENT_SELECTION else Screen.EDIT)
             Screen.GROUP_DETAIL -> collections.backFromGroup()
             Screen.GROUP_SOURCES -> collections.closeSources()
             Screen.GROUP_EDIT -> collections.backFromGroupEdit()

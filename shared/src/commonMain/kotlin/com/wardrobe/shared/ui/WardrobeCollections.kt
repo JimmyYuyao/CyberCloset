@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 internal data class GroupDraft(
     val id: Long? = null, val name: String = "", val kind: GroupKind = GroupKind.COLLECTION, val parentId: Long? = null,
 )
-internal enum class SelectFor { MEMBERS, SPENDING }
+internal enum class SelectFor { MEMBERS, SPENDING, STYLE }
 /** 分组选择器的四种调用场景。 */
 internal enum class GroupPickFor { SPENDING, FILTER, GARMENT, MOVE }
 
@@ -58,6 +58,7 @@ internal class WardrobeCollections(
     var selection by pager.observable(emptySet<Long>())
         private set
     private var selectionBefore = emptySet<Long>()
+    private var selectionScope: Long? = null
     var query by pager.observable("")
         private set
     var choices by pager.observable(emptyList<Garment>())
@@ -232,14 +233,17 @@ internal class WardrobeCollections(
         go(Screen.GROUP_DETAIL)
     }
 
-    /** 为直接成员或手选统计范围创建独立的衣物草稿。 */
-    fun chooseItems(forAction: SelectFor) = work(true) {
+    /** 创建衣物选择草稿。批量设置主风格时沿用当前统计分支。 */
+    fun chooseItems(forAction: SelectFor, scopeGroup: Long? = null) = work(true) {
         purpose = forAction
+        selectionScope = scopeGroup
         val id = groupId
         inheritedSources = if (forAction == SelectFor.MEMBERS && id != null) backend.groupSources(id) else emptyMap()
-        selectionBefore = if (forAction == SelectFor.MEMBERS) {
-            inheritedSources.filterValues { id != null && id in it }.keys
-        } else (spendingScope as? SpendingScope.Items)?.ids.orEmpty()
+        selectionBefore = when (forAction) {
+            SelectFor.MEMBERS -> inheritedSources.filterValues { id != null && id in it }.keys
+            SelectFor.SPENDING -> (spendingScope as? SpendingScope.Items)?.ids.orEmpty()
+            SelectFor.STYLE -> emptySet()
+        }
         selection = selectionBefore
         query = ""
         choices = emptyList()
@@ -266,7 +270,8 @@ internal class WardrobeCollections(
         lookup = scope.launch {
             try {
                 if (debounce) delay(180)
-                val page = backend.search(CatalogFilter(keyword = value), if (more) choices.size else 0, 40)
+                val filter = CatalogFilter(keyword = value, groups = selectionScope?.let(::setOf).orEmpty())
+                val page = backend.search(filter, if (more) choices.size else 0, 40)
                 choices = if (more) (choices + page.items).distinctBy { it.id } else page.items
                 choiceCount = page.total
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -281,7 +286,11 @@ internal class WardrobeCollections(
 
     fun leaveSelection() {
         lookup?.cancel()
-        go(if (purpose == SelectFor.MEMBERS) Screen.GROUP_DETAIL else Screen.SPENDING)
+        go(when (purpose) {
+            SelectFor.MEMBERS -> Screen.GROUP_DETAIL
+            SelectFor.SPENDING -> Screen.SPENDING
+            SelectFor.STYLE -> Screen.STATISTICS
+        })
     }
 
     /** 提交直接成员差量，或以所选档案刷新手选统计。 */
@@ -293,7 +302,7 @@ internal class WardrobeCollections(
             reloadMembers()
             onChange(null)
             leaveSelection()
-        } else {
+        } else if (purpose == SelectFor.SPENDING) {
             showReport(SpendingScope.Items(selection))
         }
     }

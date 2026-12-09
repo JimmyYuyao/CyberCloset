@@ -323,12 +323,31 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
             item.price.mode.name, item.price.full, item.price.deposit, item.price.balance, item.price.total, item.rating, item.notes,
             old?.garment?.createdAt ?: now, now, item.size?.trim()?.ifEmpty { null },
             old?.garment?.wearCount ?: 0, item.manualColors, item.brandId, item.seriesId,
-            old?.garment?.undatedWearCount ?: 0)
+            old?.garment?.undatedWearCount ?: 0, styleName(item.mainStyle))
         val id = if (old == null) dao.addGarment(row) else {
             if (dao.updateGarment(row) != 1) throw WardrobeError("这件衣物已删除。")
             row.id
         }
         id to writeMedia(id, old?.photos.orEmpty(), item.photos, item.colors)
+    }
+
+    /** 列出使用中的主风格。 */
+    suspend fun mainStyles(): List<String> = dao.mainStyles()
+
+    /** 批量应用一个规范名称。若查询到失效 ID，则撤回本次所有写入。 */
+    suspend fun saveMainStyle(ids: Set<Long>, style: String?) = db.withTransaction {
+        if (ids.isEmpty()) throw WardrobeError("请至少选择一件衣物。")
+        val name = styleName(style)
+        val time = System.currentTimeMillis()
+        val updated = ids.chunked(400).sumOf { dao.updateMainStyle(it, name, time) }
+        if (updated != ids.size) throw WardrobeError("选中的衣物有变化，请重新选择。")
+    }
+
+    /** 复用规范化后同名的既有风格，保留首个保存的显示名称。 */
+    private suspend fun styleName(value: String?): String? {
+        val style = validatedMainStyle(value) ?: return null
+        val key = normalizedName(style)
+        return dao.mainStyles().firstOrNull { normalizedName(it) == key } ?: style
     }
 
     suspend fun saveAlbum(id: Long, photos: List<GarmentPhoto>, colors: List<GarmentColor>, manualColors: Boolean): Pair<Garment, List<GarmentPhoto>> =
@@ -378,6 +397,6 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
         Garment(id, name, categoryId, purchasedOn, Price(PriceMode.valueOf(priceMode), full, deposit, balance), rating, notes,
             photos.sortedBy { it.position }.map { GarmentPhoto(it.photoKey) },
             colors.sortedBy { it.position }.map { GarmentColor(ClothingColor.valueOf(it.color), it.manual) },
-            size, wearCount, manualColors, brandId, seriesId)
+            size, wearCount, manualColors, brandId, seriesId, mainStyle)
     }
 }

@@ -72,7 +72,7 @@ internal fun moveWearMonth(day: String, offset: Int): String {
 }
 
 /** 在月底及闰年按顺序移动日期，越出支持范围时保留边界日期。 */
-internal fun stepWearDay(day: String, offset: Int): String {
+fun stepWearDay(day: String, offset: Int): String {
     var value = day
     repeat(kotlin.math.abs(offset)) {
         val year = value.take(4).toInt()

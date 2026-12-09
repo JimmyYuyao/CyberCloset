@@ -48,6 +48,7 @@ data class Garment(
     val manualColors: Boolean = colors.any { it.manual },
     val brandId: Long? = null,
     val seriesId: Long? = null,
+    val mainStyle: String? = null,
 )
 
 /** 穿着次数的写入命令，在存储事务内应用到最新值。 */
@@ -119,6 +120,15 @@ enum class PhotoSource { CAMERA, GALLERY }
 
 /** 提供衣柜页面需要的持久化与 Android 媒体能力，不在共享页面中暴露平台对象。 */
 interface WardrobeBackend {
+    /** 读取指定范围及指标的聚合结果、对应明细和分组路径。 */
+    suspend fun statistics(query: StatisticsQuery): StatisticsReport
+
+    /** 读取当前档案中可直接复用的主风格名称。 */
+    suspend fun mainStyles(): List<String>
+
+    /** 对仍存在的指定档案批量写入风格。空风格清除标注，任一档案失效时回滚。 */
+    suspend fun saveMainStyle(ids: Set<Long>, style: String?)
+
     /** 获取当前单层衣物种类。失败时抛出可向用户展示的衣柜错误。 */
     suspend fun categories(): List<Category>
 

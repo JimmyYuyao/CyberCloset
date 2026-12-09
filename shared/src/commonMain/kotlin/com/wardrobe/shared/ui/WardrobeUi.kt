@@ -10,6 +10,7 @@ import com.tencent.kuikly.core.directives.vfor
 import com.tencent.kuikly.core.directives.vif
 import com.tencent.kuikly.core.nvi.serialization.json.JSONObject
 import com.tencent.kuikly.core.reactive.collection.ObservableList
+import com.tencent.kuikly.core.views.Canvas
 import com.tencent.kuikly.core.views.Image
 import com.tencent.kuikly.core.views.Input
 import com.tencent.kuikly.core.views.PageList
@@ -18,6 +19,7 @@ import com.tencent.kuikly.core.views.Scroller
 import com.tencent.kuikly.core.views.Text
 import com.tencent.kuikly.core.views.View
 import com.wardrobe.shared.catalog.*
+import kotlin.math.PI
 
 /** 使用页面可用宽度及宿主字号比例绘制衣柜。 */
 internal class WardrobeUi(
@@ -65,6 +67,10 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.GROUP_SLOT }) { outfitSlot() }
             vif({ state.screen == Screen.GARMENT_SELECTION }) { garmentSelection() }
             vif({ state.screen == Screen.SPENDING }) { spending() }
+            vif({ state.screen == Screen.STATISTICS }) { statistics() }
+            vif({ state.screen == Screen.STATISTICS_PICKER }) { statisticsPicker() }
+            vif({ state.screen == Screen.STATISTICS_ITEMS }) { statisticsDetails() }
+            vif({ state.screen == Screen.MAIN_STYLE }) { mainStyle() }
             vif({ state.screen == Screen.GROUP_PICKER }) { groupPicker() }
             vif({ state.screen == Screen.GROUP_SOURCES }) { groupSources() }
             vif({ state.screen == Screen.SORT }) { sortOptions() }
@@ -758,7 +764,249 @@ internal class WardrobeUi(
                 action({ "加载更多衣物" }) { collection.loadChoices(more = true) }
             }
         }
-        footer({ "确认 · 已选 ${collection.selection.size} 件" }) { collection.confirmSelection() }
+        footer({
+            val verb = if (collection.purpose == SelectFor.STYLE) "设置主风格" else "确认"
+            "$verb · 已选 ${collection.selection.size} 件"
+        }) {
+            if (collection.purpose == SelectFor.STYLE) state.editMainStyle(bulk = true) else collection.confirmSelection()
+        }
+    }
+
+    /** 用单列选择项、图形和文字图例承载统计，避免窄屏的密集横排。 */
+    private fun ViewContainer<*, *>.statistics() {
+        val statistics = state.statistics
+        groupHeader({ "衣柜统计" })
+        scrolled(initialOffset = statistics.chartOffset, onOffset = { statistics.chartOffset = it }) {
+            space(12f)
+            wardrobeOption({ "统计范围" }, { statistics.scopeLabel() },
+                description = { "统计范围 · ${statistics.scopeLabel()}" }) { statistics.choose(StatisticsPicker.SCOPE) }
+            wardrobeOption({ "统计类别" }, { statistics.report?.brandName ?: statistics.query.dimension.label },
+                description = { "统计类别 · ${statistics.report?.brandName ?: statistics.query.dimension.label}" }) {
+                statistics.choose(StatisticsPicker.DIMENSION)
+            }
+            vif({ !statistics.query.dimension.countsOnly }) {
+                wardrobeOption({ "统计指标" }, { statistics.query.measure.label },
+                    description = { "统计指标 · ${statistics.query.measure.label}" }) { statistics.choose(StatisticsPicker.MEASURE) }
+            }
+            vif({ statistics.query.dimension == StatisticsDimension.STYLE }) {
+                action({ "批量设置主风格" }, fullWidth = true) {
+                    state.collections.chooseItems(SelectFor.STYLE, statistics.query.group)
+                }
+                space(8f)
+            }
+            vif({ statistics.loading }) {
+                space(12f)
+                label({ "正在读取统计…" }, muted = true)
+            }
+            vif({ statistics.problem.isNotEmpty() }) {
+                label({ statistics.problem })
+                action({ "重新读取统计" }) { statistics.load() }
+            }
+            each({ if (statistics.loading) emptyList() else listOfNotNull(statistics.report) }) { report ->
+                View {
+                    attr { flexDirectionColumn() }
+                    val query = statistics.query
+                    val comparison = query.dimension == StatisticsDimension.GROUP
+                    space(8f)
+                    if (report.items.isEmpty()) {
+                        label({ "当前范围没有衣物。" }, 17f, bold = true)
+                    } else if (comparison) {
+                        label({ "分支成员包含后代，同件在每个分支内计一次。" }, 14f, muted = true)
+                        space(10f)
+                        if (report.buckets.isEmpty()) label({ "当前范围没有可对比的子分组。" }, muted = true)
+                    } else {
+                        if (report.hasValue) View {
+                            attr { alignItemsCenter() }
+                            statisticsDonut(report, query)
+                        }
+                        else {
+                            label({ report.total }, 22f, bold = true)
+                            label({
+                                if (query.measure == StatisticsMeasure.AMOUNT) {
+                                    if (report.total == "—") "当前范围没有金额记录。" else "已记录金额为零。"
+                                } else "当前范围没有符合条件的记穿次数。"
+                            }, muted = true)
+                            space()
+                        }
+                    }
+                    if (query.measure == StatisticsMeasure.AMOUNT && report.items.isNotEmpty()) {
+                        label({ "尾款待补录 ${report.incompletePrice} 件 · 未填价格 ${report.missingPrice} 件" }, 14f, muted = true)
+                        space()
+                    }
+                    report.buckets.forEachIndexed { index, bucket ->
+                        statisticsLegend(bucket, index, comparison)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 环形使用图例的同一比例，中心文本遵循应用字号。 */
+    private fun ViewContainer<*, *>.statisticsDonut(report: StatisticsReport, query: StatisticsQuery) = View {
+        val size = (viewport() - 48f).coerceIn(180f, 248f)
+        val unit = if (query.dimension.countsOnly) StatisticsMeasure.COUNT.label else query.measure.label
+        attr { size(size, size); marginBottom(14f); allCenter() }
+        Canvas({
+            attr { absolutePosition(0f, 0f, 0f, 0f) }
+        }) { context, width, height ->
+            val line = 24f
+            val radius = minOf(width, height) / 2f - line / 2f - 3f
+            if (radius <= 0f) return@Canvas
+            val whole = (2 * PI).toFloat()
+            context.lineWidth(line)
+            var start = (-PI / 2).toFloat()
+            report.buckets.forEachIndexed { index, bucket ->
+                val sweep = bucket.fraction * whole
+                if (sweep > 0f) {
+                    val gap = if (sweep >= whole - 0.0001f) 0f else minOf(0.016f, sweep * 0.12f)
+                    context.beginPath()
+                    context.strokeStyle(Color(statisticsColor(index)))
+                    context.arc(width / 2f, height / 2f, radius, start + gap, start + sweep - gap, false)
+                    context.stroke()
+                    start += sweep
+                }
+            }
+        }
+        Text {
+            attr {
+                val textSize = (26f * fontScale).coerceAtMost(size * 1.12f / report.total.length.coerceAtLeast(6))
+                width(size - 58f)
+                text(report.total); textAlignCenter(); fontSize(textSize, false); useDpFontSizeDim()
+                lineHeight(textSize * 1.35f); fontWeightBold(); color(Color(state.theme.text))
+            }
+        }
+        label({ unit }, 13f, muted = true)
+    }
+
+    /** 图例文字提供与图形相同的信息，并作为明细入口。 */
+    private fun ViewContainer<*, *>.statisticsLegend(bucket: StatisticsBucket, index: Int, comparison: Boolean) {
+        val statistics = state.statistics
+        val amount = listOf(bucket.value, bucket.share).filter { it.isNotEmpty() }.joinToString(" · ")
+        View {
+            attr { flexDirectionColumn(); marginBottom(8f) }
+            View {
+                attr {
+                    flexDirectionRow(); alignItemsCenter(); minHeight(48f); padding(10f)
+                    borderRadius(state.theme.radius); backgroundColor(Color(state.theme.card))
+                    border(Border(1f, BorderStyle.SOLID, Color(state.theme.edge)))
+                    accessibility("${bucket.label} · $amount")
+                }
+                View {
+                    attr {
+                        size(12f, 12f); borderRadius(6f); marginRight(10f)
+                        backgroundColor(Color(if (comparison) state.theme.accent else statisticsColor(index)))
+                    }
+                }
+                View {
+                    attr { flex(1f); flexDirectionColumn(); paddingRight(6f) }
+                    label({ bucket.label }, 15f, bold = true)
+                    label({ amount }, 13f, muted = true)
+                }
+                label({ "›" }, 19f, muted = true)
+                event {
+                    click {
+                        if (comparison && bucket.target != null) statistics.openBranch(bucket.target)
+                        else statistics.openDetails(bucket)
+                    }
+                }
+            }
+            if (comparison && bucket.fraction > 0f) View {
+                attr {
+                    height(5f); width((viewport() - 32f) * bucket.fraction); marginTop(3f)
+                    backgroundColor(Color(state.theme.accent)); borderRadius(2f)
+                }
+            }
+        }
+    }
+
+    /** 统计色板沿用主题主色，并补充可配合文字图例辨认的类别色。 */
+    private fun statisticsColor(index: Int): Long {
+        val colors = listOf(state.theme.accent, 0xFFAA6F36, 0xFF517A9A, 0xFF956984, 0xFF567C6C, 0xFF8D7843)
+        return colors[index % colors.size]
+    }
+
+    /** 选择完整分组路径、分类和指标。单列在窄屏仍可显示长名称。 */
+    private fun ViewContainer<*, *>.statisticsPicker() {
+        val statistics = state.statistics
+        groupHeader({ statistics.picker.label })
+        scrolled {
+            space(12f)
+            when (statistics.picker) {
+                StatisticsPicker.SCOPE -> {
+                    wardrobeOption({ "全衣柜" }) { statistics.chooseGroup(null) }
+                    each({ statistics.directory }) { group ->
+                        wardrobeOption({ group.pathLabel }, { group.kind.label }, folder = true) { statistics.chooseGroup(group.id) }
+                    }
+                }
+                StatisticsPicker.DIMENSION -> for (dimension in StatisticsDimension.entries) {
+                    wardrobeOption({ dimension.label }) { statistics.chooseDimension(dimension) }
+                }
+                StatisticsPicker.MEASURE -> for (measure in StatisticsMeasure.entries) {
+                    wardrobeOption({ measure.label }) { statistics.chooseMeasure(measure) }
+                }
+            }
+        }
+    }
+
+    /** 用衣物快照读取统计明细，支持品牌细分、记穿排序及成本排序。 */
+    private fun ViewContainer<*, *>.statisticsDetails() {
+        val statistics = state.statistics
+        groupHeader({ statistics.selected?.label ?: "衣物明细" })
+        scrolled(initialOffset = statistics.detailOffset, onOffset = { statistics.detailOffset = it }) {
+            space(12f)
+            label({ "${statistics.selected?.items?.size ?: 0} 件衣物" }, 18f, bold = true)
+            vif({ statistics.query.dimension == StatisticsDimension.BRAND && statistics.query.brand == null &&
+                statistics.selected?.target != null }) {
+                action({ "查看品牌分类" }, fullWidth = true) { statistics.selected?.target?.let(statistics::openBrand) }
+                space()
+            }
+            error()
+            vif({ statistics.loading }) { label({ "正在更新明细…" }, muted = true) }
+            vif({ statistics.problem.isNotEmpty() }) {
+                label({ statistics.problem })
+                action({ "重新读取统计" }) { statistics.load() }
+            }
+            row {
+                for (order in StatisticsOrder.entries) {
+                    action({ order.label }, active = { statistics.order == order }) { statistics.orderBy(order) }
+                }
+            }
+            each({ statistics.details().take(statistics.detailLimit) }) { item ->
+                wearRow(item.name, item.cover, {
+                    "${item.price.description()} · ${item.wear} 次 · ${wearCostLabel(item.price.total, item.wear)}"
+                }, { "›" }) { state.detail(item.id) }
+            }
+            vif({ !statistics.loading && statistics.details().isEmpty() }) { label({ "这个类别暂无衣物。" }, muted = true) }
+            vif({ statistics.detailLimit < (statistics.selected?.items?.size ?: 0) }) {
+                action({ "加载更多衣物" }, fullWidth = true) { statistics.more() }
+            }
+        }
+    }
+
+    /** 主风格使用可随时清除的单行名称，批量写入前展示将更新的衣物件数。 */
+    private fun ViewContainer<*, *>.mainStyle() {
+        groupHeader({ if (state.bulkMainStyle) "批量设置主风格" else "主风格" })
+        scrolled {
+            space(14f)
+            error()
+            if (state.bulkMainStyle) {
+                label({ "已选 ${state.collections.selection.size} 件衣物" }, 17f, bold = true)
+                space()
+            }
+            each({ listOf(state.styleInputRevision) }) {
+                input("风格名称", { state.mainStyleDraft }, "例如 通勤或复古") { state.mainStyleDraft = it }
+            }
+            action({ "清除主风格" }) { state.pickMainStyle("") }
+            vif({ state.knownMainStyles.isNotEmpty() }) {
+                space()
+                label({ "已用风格" }, 16f, bold = true)
+                space(6f)
+                row {
+                    each({ state.knownMainStyles }) { style -> action({ style }) { state.pickMainStyle(style) } }
+                }
+            }
+        }
+        footer({ if (state.bulkMainStyle) "应用到所选衣物" else "确认主风格" }) { state.confirmMainStyle() }
     }
 
     private fun ViewContainer<*, *>.spending() {
@@ -866,7 +1114,10 @@ internal class WardrobeUi(
                 action({ "分组" }) { state.collections.openGroups() }
                 action({ "购入统计" }) { state.collections.openSpending() }
             }
-            action({ "穿搭日历" }, fullWidth = true) { state.wear.open() }
+            row {
+                action({ "穿搭日历" }) { state.wear.open() }
+                action({ "衣柜统计" }) { state.statistics.open() }
+            }
             space(10f)
             View {
                 attr { flexDirectionRow(); alignItemsCenter(); marginBottom(8f) }
@@ -1093,6 +1344,7 @@ internal class WardrobeUi(
             label({ state.categoryPath(item.categoryId) }, muted = true)
             label({ "品牌 · ${state.brandName(item.brandId)}" }, 14f)
             label({ "品牌分类 · ${state.brandName(item.seriesId)}" }, 14f)
+            label({ "主风格 · ${item.mainStyle ?: "未标注"}" }, 14f)
             action({ "所属分组" }, fullWidth = true) { state.collections.editGarmentGroups(item.id) }
             space(8f)
             panel {
@@ -1583,7 +1835,7 @@ internal class WardrobeUi(
             }
             editorSection(EditorSection.PROFILE, "档案资料", {
                 val item = state.draft?.garment
-                listOfNotNull(item?.brandId?.let(state::brandName), item?.seriesId?.let(state::brandName), item?.size).joinToString(" · ")
+                listOfNotNull(item?.brandId?.let(state::brandName), item?.seriesId?.let(state::brandName), item?.size, item?.mainStyle).joinToString(" · ")
             }) {
                 action({ "品牌 · ${state.brandName(state.draft?.garment?.brandId)}" }) { state.showBrands(BrandMode.PICK_BRAND) }
                 vif({ state.draft?.garment?.brandId != null }) {
@@ -1594,6 +1846,7 @@ internal class WardrobeUi(
                         action({ "清除品牌" }) { state.updateGarment { it.copy(brandId = null, seriesId = null) } }
                     }
                 }
+                action({ "主风格 · ${state.draft?.garment?.mainStyle ?: "未标注"}" }) { state.editMainStyle(bulk = false) }
                 input("尺码", { state.draft?.garment?.size.orEmpty() }, "例如 M、38、165/84A") { size -> state.updateGarment { it.copy(size = size) } }
             }
             editorSection(EditorSection.PURCHASE, "购入记录", {

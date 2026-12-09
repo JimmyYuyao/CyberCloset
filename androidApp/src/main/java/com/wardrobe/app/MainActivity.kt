@@ -23,6 +23,7 @@ import com.wardrobe.app.media.WardrobeImageAdapter
 import com.wardrobe.app.media.WardrobeFontAdapter
 import com.wardrobe.app.storage.WardrobeDatabase
 import com.wardrobe.app.storage.WardrobeStore
+import com.wardrobe.app.storage.WardrobeStatisticsStore
 import com.wardrobe.app.storage.WearStore
 import com.wardrobe.app.storage.localWearToday
 import com.wardrobe.app.update.AppUpdateActivity
@@ -37,6 +38,7 @@ import com.wardrobe.shared.catalog.GarmentPhoto
 import com.wardrobe.shared.catalog.GroupKind
 import com.wardrobe.shared.catalog.PhotoSource
 import com.wardrobe.shared.catalog.SpendingScope
+import com.wardrobe.shared.catalog.StatisticsQuery
 import com.wardrobe.shared.catalog.WardrobeBackend
 import com.wardrobe.shared.catalog.WardrobeError
 import com.wardrobe.shared.catalog.WardrobeRegistry
@@ -154,6 +156,16 @@ class MainActivity : ComponentActivity() {
 
     private inner class AndroidWardrobeBackend(private val store: WardrobeStore, private val files: PhotoFiles) : WardrobeBackend {
         private val wear = WearStore(store.db)
+        private val statistics = WardrobeStatisticsStore(store.db)
+
+        /** 将选定的图表范围及指标转发给本机存储。 */
+        override suspend fun statistics(query: StatisticsQuery) = statistics.report(query)
+
+        /** 读取当前衣物保存过的风格，供选择器复用。 */
+        override suspend fun mainStyles() = store.mainStyles()
+
+        /** 一次提交全部已选档案的风格，失败时仍保留原值。 */
+        override suspend fun saveMainStyle(ids: Set<Long>, style: String?) = store.saveMainStyle(ids, style)
 
         /** 读取 Android 当前本地自然日。 */
         override fun wearToday() = localWearToday()

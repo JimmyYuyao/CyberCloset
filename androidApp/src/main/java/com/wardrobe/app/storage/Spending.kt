@@ -38,7 +38,8 @@ internal fun summarizeSpending(lines: List<SpendingLine>): SpendingSummary {
         known.takeIf { recorded > 0 }?.asYuan(), deposits.takeIf { pending > 0 }?.asYuan(), pending, missing)
 }
 
-private fun BigInteger.asYuan(): String {
+/** 从人民币分格式化显示金额。 */
+internal fun BigInteger.asYuan(): String {
     val (whole, cents) = divideAndRemainder(BigInteger.valueOf(100))
     return "¥$whole.${cents.toString().padStart(2, '0')}"
 }

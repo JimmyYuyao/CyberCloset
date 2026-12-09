@@ -9,6 +9,17 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CatalogRulesTest {
+    /** 空值可以清除风格。保存的名称不能与未标注统计行混淆。 */
+    @Test
+    fun validatesOptionalMainStyleLabels() {
+        assertNull(validatedMainStyle("  "))
+        assertEquals("通勤", validatedMainStyle(" 通勤 "))
+        assertEquals("复".repeat(40), validatedMainStyle("复".repeat(40)))
+        for (invalid in listOf("未标注", "通勤\n休闲", "复".repeat(41))) {
+            assertFailsWith<WardrobeError> { validatedMainStyle(invalid) }
+        }
+    }
+
     @Test
     fun validatesWearCountAndKeepsZeroOnDecrement() {
         assertEquals(0L, WearCountChange.Decrement.applyTo(0))
