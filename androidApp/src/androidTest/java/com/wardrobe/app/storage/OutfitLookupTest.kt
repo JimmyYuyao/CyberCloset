@@ -65,6 +65,32 @@ class OutfitLookupTest {
         }
     }
 
+    /** 推荐历史保留完整快照，套装成员和位置一起保存，失效成员回滚创建。 */
+    @Test
+    fun preservesSuggestionSourcesAndSavesOutfitAtomically() = runBlocking {
+        withStore { store, wear ->
+            val type = store.categories().first().id
+            val shirt = store.save(Garment(name = "推荐衬衫", categoryId = type)).first
+            val trousers = store.save(Garment(name = "推荐长裤", categoryId = type)).first
+            wear.save(draft("2026-12-06", shirt, trousers))
+            wear.save(draft("2026-12-07", shirt, trousers))
+            wear.save(draft("2026-12-08", shirt))
+            wear.save(draft("2026-12-09", shirt, trousers).copy(status = WearStatus.PLANNED))
+            val expected = setOf(SuggestionWear("2026-12-07", setOf(shirt, trousers)), SuggestionWear("2026-12-08", setOf(shirt)))
+            assertEquals(expected, wear.suggestionWear(shirt, "2026-12-07", "2026-12-09").toSet())
+            val id = store.saveGroup(null, "离线推荐套装", GroupKind.OUTFIT, initialSlots = mapOf(shirt to "上装", trousers to "下装"))
+            assertEquals(mapOf(shirt to "上装", trousers to "下装"),
+                store.groupMembers(id, true, 0, 10).items.associate { it.garmentId to it.slot })
+            store.delete(trousers)
+            assertEquals(expected, wear.suggestionWear(shirt, "2026-12-07", "2026-12-09").toSet())
+            val failure = runCatching {
+                store.saveGroup(null, "失效套装", GroupKind.OUTFIT, initialSlots = mapOf(shirt to "上装", trousers to "下装"))
+            }.exceptionOrNull()
+            assertTrue(failure is WardrobeError)
+            assertFalse(store.groups().any { it.name == "失效套装" })
+        }
+    }
+
     /** 生成独立的已穿来源。 */
     private fun draft(day: String, vararg ids: Long) = WearDraft(UUID.randomUUID().toString(), day, WearStatus.WORN, ids.toList())
 

@@ -58,6 +58,11 @@ internal class WardrobeUi(
             vif({ state.screen == Screen.WEAR_RECORD }) { wearRecord() }
             vif({ state.screen == Screen.WEAR_HISTORY }) { wearHistory() }
             vif({ state.screen == Screen.WEAR_MATCHES }) { wearMatches() }
+            vif({ state.screen == Screen.SUGGESTIONS }) { suggestions() }
+            vif({ state.screen == Screen.SUGGESTION_REPLACE }) { suggestionReplacement() }
+            vif({ state.screen == Screen.SUGGESTION_UNKNOWN }) { suggestionUnknown() }
+            vif({ state.screen == Screen.SUGGESTION_POSITION }) { suggestionPosition() }
+            vif({ state.screen == Screen.SUGGESTION_FINISH }) { suggestionFinish() }
             vif({ state.screen == Screen.BRANDS }) { brands() }
             vif({ state.screen == Screen.BRAND_DETAIL }) { brandDetail() }
             vif({ state.screen == Screen.BRAND_EDIT }) { brandEditor() }
@@ -467,23 +472,30 @@ internal class WardrobeUi(
         subtitle = { "${group.kind.label} · ${group.childCount} 个子分组 · ${group.memberCount} 件衣物" },
         folder = true) { state.collections.openGroup(group.id) }
 
+    /** 编辑普通分组，或确认由搭配页预填的套装名称和成员。 */
     private fun ViewContainer<*, *>.groupEditor() {
         val collection = state.collections
-        groupHeader({ if (collection.draft.id == null) "新建分组" else "编辑分组" })
+        val fromSuggestion = collection.suggestedPieces.isNotEmpty()
+        groupHeader({ if (fromSuggestion) "存为套装" else if (collection.draft.id == null) "新建分组" else "编辑分组" })
         scrolled {
             error()
             space(16f)
             vif({ collection.draft.parentId != null }) {
                 label({ "上级分组 · ${collection.draft.parentId?.let(collection::groupPath).orEmpty()}" }, muted = true)
             }
-            input("分组名称", { collection.draft.name }, "例如 周末搭配") { collection.draft = collection.draft.copy(name = it) }
-            if (collection.draft.id == null) row {
+            input(if (fromSuggestion) "套装名称" else "分组名称", { collection.draft.name }, "例如 周末搭配") {
+                collection.draft = collection.draft.copy(name = it)
+            }
+            if (fromSuggestion) each({ collection.suggestedPieces }) { piece ->
+                label({ "${piece.position.label} · ${piece.garment.name}" })
+            }
+            if (!fromSuggestion && collection.draft.id == null) row {
                 for (kind in GroupKind.entries) action({ kind.label }, active = { collection.draft.kind == kind }) {
                     collection.draft = collection.draft.copy(kind = kind)
                 }
             }
         }
-        footer({ if (state.busy) "正在保存…" else "保存分组" }) { collection.saveGroup() }
+        footer({ if (state.busy) "正在保存…" else if (fromSuggestion) "保存套装" else "保存分组" }) { collection.saveGroup() }
     }
 
     /** 下钻时用节点 ID 恢复相应滚动位置，显示直接和继承来源。 */
@@ -1338,6 +1350,7 @@ internal class WardrobeUi(
         scrolled {
             val item = state.selected ?: return@scrolled
             savedPhotoPager(item.photos, 300f, state::photoPage)
+            action({ "帮我搭" }, primary = true, fullWidth = true) { state.suggestions.open(item) }
             action({ if (item.photos.isEmpty()) "添加照片" else "管理相册 · ${item.photos.size} 张" }, fullWidth = true) { state.album() }
             space()
             label({ item.name }, 28f, heading = true)
@@ -1630,7 +1643,7 @@ internal class WardrobeUi(
                     label({ "可从下方另选衣物。" }, 13f, muted = true)
                 }
             }
-            vif({ wear.draft?.let { it.day == wear.today() && it.revision == null } == true }) {
+            vif({ wear.canTogglePlan() }) {
                 space(8f)
                 action({ if (wear.draft?.status == WearStatus.PLANNED) "切换为已穿" else "改为计划" }) { wear.togglePlan() }
             }
@@ -1749,6 +1762,213 @@ internal class WardrobeUi(
                     description = { "${match.title} · ${match.position.day} · 已穿" }) { wear.inspectMatch(match) }
             }
             vif({ wear.moreWorn }) { action({ "加载更多已穿记录" }) { wear.appendMatches(false) } }
+        }
+    }
+
+    /** 推荐页用拼搭照片、证据与独立的锁定／替换入口展示当前草稿。 */
+    private fun ViewContainer<*, *>.suggestions() {
+        val fitting = state.suggestions
+        groupHeader({ "帮我搭" })
+        scrolled {
+            space(12f)
+            label({ "本机推荐 · 已锁定 ${fitting.locked.size} 件" }, 14f, muted = true)
+            space(8f)
+            label({ "这套搭配" }, 24f, heading = true)
+            space(10f)
+            row {
+                View {
+                    attr { flex(1.25f); marginRight(6f) }
+                    suggestionCover({ fitting.anchor }, 185f, fixed = true)
+                }
+                View {
+                    attr { flex(1f); flexDirectionColumn() }
+                    suggestionCover({ fitting.look.pieces.firstOrNull { it.garment.id != fitting.anchor?.id }?.garment }, 89f)
+                    space(7f)
+                    suggestionCover({ fitting.look.pieces.filterNot { it.garment.id == fitting.anchor?.id }.getOrNull(1)?.garment }, 89f)
+                }
+            }
+            space(9f)
+            vif({ fitting.loading }) { label({ "正在读取衣柜并整理搭配…" }, muted = true) }
+            suggestionIssue()
+            vif({ !fitting.loading && fitting.options.isNotEmpty() }) {
+                panel { label({ fitting.reason }, 15f) }
+                label({ "推荐搭配" }, 18f, heading = true)
+                space(8f)
+                row {
+                    each({ fitting.options }) { option ->
+                        action({ option.label }, active = { fitting.look == option.look },
+                            description = { "${option.label}。${option.reason}" }, strongBorder = true) { fitting.select(option) }
+                    }
+                }
+            }
+            vif({ !fitting.loading && fitting.issue.isEmpty() && fitting.options.isEmpty() }) {
+                panel {
+                    label({ fitting.emptyHint }, 17f, bold = true)
+                    space(8f)
+                    vif({ fitting.look.pieces.isEmpty() && fitting.anchor != null }) {
+                        action({ "选择起点位置" }) { fitting.anchor?.let { fitting.chooseRole(it, Screen.SUGGESTIONS) } }
+                    }
+                    action({ "查看衣柜" }) { fitting.leave(Screen.HOME) }
+                }
+            }
+            vif({ fitting.unassigned.isNotEmpty() }) {
+                action({ "位置待确认 · ${fitting.unassigned.size} 件" }) { fitting.openUnknown(Screen.SUGGESTIONS) }
+            }
+            space(12f)
+            label({ "调整单品" }, 18f, heading = true)
+            vif({ fitting.look.complete() && fitting.look.ids == fitting.locked }) {
+                label({ "解锁后可换一件。" }, 14f, muted = true)
+            }
+            each({ fitting.look.pieces }) { item -> suggestionPiece(item) }
+        }
+        vif({ fitting.look.complete() && fitting.issue.isEmpty() && !fitting.loading }) {
+            footer({ "完成搭配" }) { fitting.finish() }
+        }
+    }
+
+    /** 照片从私有缩略图读取。空白或不可读时底层始终有单品占位。 */
+    private fun ViewContainer<*, *>.suggestionCover(get: () -> Garment?, height: Float, fixed: Boolean = false) = View {
+        attr {
+            height(height); borderRadius(state.theme.radius); justifyContentCenter(); alignItemsCenter()
+            backgroundColor(Color(state.theme.card)); accessibility(get()?.name ?: "预留位置")
+        }
+        column {
+            attr { alignItemsCenter(); padding(7f) }
+            icon("closet", 24f) { state.theme.muted }
+            if (height > 60f) label({ get()?.name ?: "预留位置" }, 13f, muted = true)
+        }
+        vif({ get()?.photos?.isNotEmpty() == true }) {
+            Image {
+                attr {
+                    absolutePosition(0f, 0f, 0f, 0f); borderRadius(state.theme.radius)
+                    get()?.photos?.firstOrNull()?.let { src(state.url(it, true)) }
+                    resizeCover()
+                }
+            }
+        }
+        if (fixed) View {
+            attr {
+                absolutePosition(bottom = 8f, left = 8f)
+                paddingLeft(9f); paddingRight(9f); paddingTop(4f); paddingBottom(4f)
+                borderRadius(state.theme.radius); backgroundColor(Color(state.theme.card))
+            }
+            label({ "固定起点" }, 13f, bold = true)
+        }
+    }
+
+    /** 一行单品包含位置、名称与不重叠的操作，窄屏时操作可换行。 */
+    private fun ViewContainer<*, *>.suggestionPiece(item: SuggestionPiece) = panel {
+        val fitting = state.suggestions
+        label({ item.position.label }, 13f, muted = true)
+        label({ item.garment.name }, 16f, bold = true)
+        if (item.garment.id == fitting.anchor?.id) label({ "固定起点" }, 14f, muted = true)
+        else row {
+            action({ if (item.garment.id in fitting.locked) "解锁" else "锁定" },
+                active = { item.garment.id in fitting.locked },
+                description = { "${if (item.garment.id in fitting.locked) "解锁" else "锁定"}${item.garment.name}" }) { fitting.toggleLock(item) }
+            vif({ item.garment.id !in fitting.locked }) {
+                action({ "换一件" }, strongBorder = true, description = { "替换${item.position.label}" }) { fitting.openReplacement(item) }
+            }
+            vif({ item.garment.id in fitting.locked }) { label({ "已锁定" }, 13f, muted = true) }
+        }
+    }
+
+    /** 本地读取失败时可重试，不把错误误作没有衣物。 */
+    private fun ViewContainer<*, *>.suggestionIssue() = vif({ state.suggestions.issue.isNotEmpty() }) {
+        panel {
+            label({ state.suggestions.issue }, 16f, bold = true)
+            action({ "重新读取衣柜" }) { state.suggestions.reload() }
+        }
+    }
+
+    /** 单件替换只列相容位置，预选后由底部动作明确确认。 */
+    private fun ViewContainer<*, *>.suggestionReplacement() {
+        val fitting = state.suggestions
+        groupHeader({ "替换${fitting.replacement?.label.orEmpty()}" })
+        scrolled {
+            space(12f)
+            label({ "给这套换一件" }, 23f, heading = true)
+            label({ "当前${fitting.replacement?.label.orEmpty()} · ${fitting.look.pieces.firstOrNull { it.position == fitting.replacement }?.garment?.name.orEmpty()}" }, muted = true)
+            label({ "已锁定 ${fitting.look.pieces.filter { it.garment.id in fitting.locked }.joinToString("、") { it.garment.name }}。" }, muted = true)
+            space(14f)
+            error()
+            suggestionIssue()
+            each({ listOf(fitting.queryRevision) }) {
+                input("搜索${fitting.replacement?.label.orEmpty()}", { fitting.query }, "输入衣物名称", strongBorder = true,
+                    clear = fitting::clearSearch, change = fitting::search)
+            }
+            vif({ fitting.loading }) { label({ "正在读取候选…" }, muted = true) }
+            vif({ fitting.unassigned.isNotEmpty() }) {
+                action({ "位置待确认 · ${fitting.unassigned.size} 件" }) { fitting.openUnknown(Screen.SUGGESTION_REPLACE) }
+            }
+            vif({ fitting.candidates.isEmpty() && !fitting.loading && fitting.issue.isEmpty() }) {
+                label({ if (fitting.query.isBlank()) "没有可替换的单品。" else "没有匹配的单品。" }, muted = true)
+            }
+            each({ fitting.candidates.take(fitting.candidateLimit) }) { item ->
+                View {
+                    attr { flexDirectionRow(); alignItemsCenter(); marginBottom(8f) }
+                    View {
+                        attr { width(53f); marginRight(8f) }
+                        suggestionCover({ item.garment }, 53f)
+                    }
+                    View {
+                        attr { flex(1f) }
+                        wardrobeOption({ item.garment.name },
+                            { "${item.garment.mainStyle ?: "风格未标注"} · 穿着 ${item.garment.wearCount} 次" },
+                            selected = { fitting.candidateId == item.garment.id },
+                            description = { "${item.garment.name}${if (fitting.candidateId == item.garment.id) "，已选" else ""}" }) {
+                            fitting.preview(item)
+                        }
+                    }
+                }
+            }
+            vif({ fitting.candidates.size > fitting.candidateLimit }) {
+                action({ "加载更多单品" }) { fitting.showMoreCandidates() }
+            }
+        }
+        vif({ fitting.candidateId != null && !fitting.loading }) {
+            footer({ "确认替换" }) { state.confirmSuggestionReplacement() }
+        }
+    }
+
+    /** 不猜测未知种类的穿法，由用户单件确认。 */
+    private fun ViewContainer<*, *>.suggestionUnknown() {
+        val fitting = state.suggestions
+        groupHeader({ "位置待确认" })
+        scrolled {
+            label({ "为本轮搭配选择位置。衣物档案的原种类会保留。" }, muted = true)
+            each({ fitting.unassigned }) { item ->
+                wardrobeOption({ item.name }, { state.categoryPath(item.categoryId) }) {
+                    fitting.chooseRole(item, Screen.SUGGESTION_UNKNOWN)
+                }
+            }
+            vif({ fitting.unassigned.isEmpty() }) { label({ "待确认的单品已选完。" }, muted = true) }
+        }
+    }
+
+    /** 为当前样衣指定一个位置；返回即取消。 */
+    private fun ViewContainer<*, *>.suggestionPosition() {
+        val fitting = state.suggestions
+        groupHeader({ "选择搭配位置" })
+        scrolled {
+            label({ fitting.roleTarget?.name.orEmpty() }, 22f, heading = true)
+            for (position in OutfitPosition.entries) wardrobeOption({ position.label }) { fitting.assign(position) }
+        }
+    }
+
+    /** 查看当前成员并选择原有套装或日历确认入口。 */
+    private fun ViewContainer<*, *>.suggestionFinish() {
+        val fitting = state.suggestions
+        groupHeader({ "完成搭配" })
+        scrolled {
+            error()
+            panel {
+                label({ "当前搭配" }, 21f, heading = true)
+                each({ fitting.look.pieces }) { item -> label({ "${item.position.label} · ${item.garment.name}" }) }
+            }
+            wardrobeOption({ "存为套装" }, { "保留每件衣物的位置" }) { state.collections.editSuggestedOutfit(fitting.look) }
+            wardrobeOption({ "加入日历计划" }, { "安排想穿的日期" }) { state.wear.startSuggestion(fitting.look, WearStatus.PLANNED) }
+            wardrobeOption({ "记一次穿着" }, { "确认成员和日期后记穿" }) { state.wear.startSuggestion(fitting.look, WearStatus.WORN) }
         }
     }
 

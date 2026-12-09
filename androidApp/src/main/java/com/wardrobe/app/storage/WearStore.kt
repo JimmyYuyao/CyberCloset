@@ -38,6 +38,14 @@ internal class WearStore(private val db: WardrobeDatabase, private val today: ()
             WornMatch(WornCursor(it.day, it.createdAt, it.id), it.title)
         }
 
+    /** 按来源重组完整实穿，保留同日的不同来源供配对去重和整套比对。 */
+    suspend fun suggestionWear(id: Long, firstDay: String, lastDay: String): List<SuggestionWear> {
+        requireDay(firstDay); requireDay(lastDay)
+        return dates.suggestionWear(id, firstDay, lastDay).groupBy { it.entryId }.values.map { rows ->
+            SuggestionWear(rows.first().day, rows.mapTo(mutableSetOf()) { it.garmentKey })
+        }
+    }
+
     /** 按 ID 获取最新记录和有效成员，供结果跳转和历史复用。 */
     suspend fun record(id: String): WearEntry? = db.withTransaction { dates.entry(id)?.let { entry(it) } }
 

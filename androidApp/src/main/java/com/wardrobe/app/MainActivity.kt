@@ -185,6 +185,10 @@ class MainActivity : ComponentActivity() {
         /** 读取按衣物反查的已穿来源摘要。 */
         override suspend fun wornMatches(id: Long, before: WornCursor?, limit: Int) = wear.wornMatches(id, before, limit)
 
+        /** 读取本地搭配需要的实穿日期与完整成员，日期按设备日历传入。 */
+        override suspend fun suggestionWear(id: Long, firstDay: String, lastDay: String) =
+            wear.suggestionWear(id, firstDay, lastDay)
+
         /** 读取记录详情及失效成员快照。 */
         override suspend fun wearRecord(id: String) = wear.record(id)
 
@@ -231,9 +235,9 @@ class MainActivity : ComponentActivity() {
         /** 加载分组与套装快照，成员封面用私有媒体键表示。 */
         override suspend fun groups() = store.groups()
 
-        /** 在 Room 中新建或重命名分组，返回持久 ID。 */
-        override suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long?) =
-            store.saveGroup(id, name, kind, parentId)
+        /** 在 Room 中原子创建新套装及成员，或维护现有分组，返回持久 ID。 */
+        override suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long?, initialSlots: Map<Long, String>) =
+            store.saveGroup(id, name, kind, parentId, initialSlots)
 
         /** 事务移动指定分支，失败时把可读提示交回共享层。 */
         override suspend fun moveGroup(id: Long, parentId: Long?) = store.moveGroup(id, parentId)

@@ -59,6 +59,7 @@ internal class WardrobeWear(
     private var original: WearDraft? = null
     private var origin = Screen.WEAR_CALENDAR
     private var confirming = false
+    private var fixedSuggestionStatus: WearStatus? = null
     private var searchOffset = 0
     private var known = emptyMap<Long, WearItem>()
     private var undoTimeout: Job? = null
@@ -191,6 +192,17 @@ internal class WardrobeWear(
             items.map { it.key }, source, outfit?.id), items, outfit?.name ?: item?.name.orEmpty())
     }
 
+    /** 用已完成的搭配和用户选定的用途初始化独立的日历确认。 */
+    fun startSuggestion(look: SuggestedLook, status: WearStatus) = work(true) {
+        if (!look.complete()) return@work
+        val items = look.pieces.map { piece ->
+            val item = backend.read(piece.garment.id) ?: throw WardrobeError("搭配中的衣物已删除，请返回重新选择。")
+            WearItem(item.id, item.id, item.name, item.photos.firstOrNull())
+        }
+        begin(Screen.SUGGESTION_FINISH, WearDraft(backend.newWearId(), today(), status, items.map { it.key }),
+            items, "", requestedStatus = status)
+    }
+
     /** 取套装的所有当前直接成员，将顺序固定到草稿中。 */
     private suspend fun outfitItems(id: Long): List<WearItem> = buildList {
         do {
@@ -212,11 +224,13 @@ internal class WardrobeWear(
     private suspend fun begin(
         from: Screen, value: WearDraft, items: List<WearItem>, name: String,
         confirm: Boolean = false, unavailableNames: List<String> = emptyList(),
+        requestedStatus: WearStatus? = null,
     ) {
         known = items.associateBy { it.key }
         original = value
         origin = from
         confirming = confirm
+        fixedSuggestionStatus = requestedStatus
         title = name
         unavailable = unavailableNames
         query = ""
@@ -231,14 +245,19 @@ internal class WardrobeWear(
     fun chooseDraftDay() = work(true) {
         val value = draft ?: return@work
         val date = backend.chooseDate(value.day) ?: return@work
-        val status = if (value.revision != null) value.status else if (date > today()) WearStatus.PLANNED else WearStatus.WORN
+        val status = fixedSuggestionStatus ?: if (value.revision != null) value.status
+            else if (date > today()) WearStatus.PLANNED else WearStatus.WORN
         update(value.copy(day = date, status = status, fromUndated = emptySet()))
     }
+
+    /** 仅通用的新建今日入口可在同一草稿中切换用途。 */
+    fun canTogglePlan(): Boolean = fixedSuggestionStatus == null &&
+        draft?.let { it.day == today() && it.revision == null } == true
 
     /** 新建今日穿搭时，在实际穿着与计划之间切换。 */
     fun togglePlan() = work(true) {
         val value = draft ?: return@work
-        if (value.day != today() || value.revision != null) return@work
+        if (!canTogglePlan()) return@work
         update(value.copy(status = if (value.status == WearStatus.PLANNED) WearStatus.WORN else WearStatus.PLANNED,
             fromUndated = emptySet()))
     }

@@ -19,9 +19,18 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
         }
     }
 
-    /** 创建指定父级下的组，或保留父级和类型重命名现有组。 */
-    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long? = null): Long = db.withTransaction {
+    /** 保存组名与新套装的初始成员。初始成员失效时回滚整次创建，改名时保留原有关系。 */
+    suspend fun saveGroup(
+        id: Long?, name: String, kind: GroupKind, parentId: Long? = null,
+        initialSlots: Map<Long, String> = emptyMap(),
+    ): Long = db.withTransaction {
         val label = name.trim().ifEmpty { throw WardrobeError("请填写分组名称。") }
+        if (initialSlots.isNotEmpty() && (id != null || kind != GroupKind.OUTFIT)) {
+            throw WardrobeError("只能为新套装预填搭配位置。")
+        }
+        for (garmentId in initialSlots.keys) {
+            if (dao.garment(garmentId) == null) throw WardrobeError("搭配中的衣物已删除，请返回重新选择。")
+        }
         val previous = id?.let { requireGroup(it) }
         val actualKind = previous?.kind ?: kind.name
         val parent = if (previous == null) parentId else previous.parentId
@@ -30,7 +39,11 @@ internal class WardrobeStore(internal val db: WardrobeDatabase) {
         val duplicate = dao.sameGroup(parent, actualKind, key)
         if (duplicate != null && duplicate != id) throw WardrobeError("已有同名分组。")
         val row = GroupRow(id ?: 0, label, key, actualKind, parent)
-        if (id == null) dao.addGroup(row) else id.also { dao.updateGroup(row) }
+        if (id == null) dao.addGroup(row).also { groupId ->
+            if (initialSlots.isNotEmpty()) dao.addMembers(initialSlots.map { (garmentId, slot) ->
+                GroupMemberRow(groupId, garmentId, slot.trim())
+            })
+        } else id.also { dao.updateGroup(row) }
     }
 
     /** 移动分支根节点，保持其稳定 ID、子组和成员映射。 */

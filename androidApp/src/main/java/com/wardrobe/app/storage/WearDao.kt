@@ -36,6 +36,9 @@ internal data class WearDayRow(val garmentId: Long, val day: String, val fromUnd
 /** 日历月视图使用的轻量状态。 */
 internal data class WearMark(val day: String, val status: String)
 
+/** 一条实穿来源中的一个成员键，用于按来源重组推荐样本。 */
+internal data class SuggestionWearRow(val entryId: String, val day: String, val garmentKey: Long)
+
 /** 服务于日历的 Room 接口，多步读写由仓储提供事务边界。 */
 @Dao
 internal interface WearDao {
@@ -57,6 +60,12 @@ internal interface WearDao {
                 e.createdAt<:beforeTime OR (e.createdAt=:beforeTime AND e.id<:beforeId))))
         ORDER BY e.day DESC,e.createdAt DESC,e.id DESC LIMIT :limit""")
     suspend fun wornMatches(garment: Long, beforeDay: String?, beforeTime: Long?, beforeId: String?, limit: Int): List<WearEntryRow>
+
+    /** 在日期窗口内读取包含起点的每个实穿来源的完整成员，保留已删除衣物的键。 */
+    @Query("""SELECT e.id AS entryId, e.day, i.garmentKey FROM wear_entry_item seed
+        JOIN wear_entry e ON e.id = seed.entryId JOIN wear_entry_item i ON i.entryId = e.id
+        WHERE seed.garmentId=:garment AND e.status='WORN' AND e.day BETWEEN :firstDay AND :lastDay""")
+    suspend fun suggestionWear(garment: Long, firstDay: String, lastDay: String): List<SuggestionWearRow>
 
     /** 读取指定自然日的来源，已穿优先，同状态按录入时间显示。 */
     @Query("SELECT * FROM wear_entry WHERE day=:day ORDER BY status DESC, createdAt, id")

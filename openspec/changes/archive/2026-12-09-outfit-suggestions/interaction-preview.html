@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>CyberCloset · 帮我搭交互原型</title>
+  <link rel="stylesheet" href="prototype.css">
+  <script src="prototype.js" defer></script>
+</head>
+<body>
+  <main class="workspace">
+    <aside class="review" aria-labelledby="review-title">
+      <p class="wordmark">CyberCloset <span>／</span> 0.8.0</p>
+      <h1 id="review-title">锁定一件，<br>帮我搭</h1>
+      <p class="review-intro">挑一件今天想穿的衣服，从衣柜里找出能一起穿的单品。</p>
+      <ol class="walkthrough">
+        <li>从针织衫详情点<strong>「帮我搭」</strong>。</li>
+        <li>锁定白色运动鞋，切到<strong>「试试新搭法」</strong>。</li>
+        <li>换一件下装，再点<strong>「完成搭配」</strong>。</li>
+      </ol>
+      <details class="review-states">
+        <summary>查看其他原型状态</summary>
+        <div class="state-actions">
+          <button type="button" data-action="start">正常搭配</button>
+          <button type="button" data-action="empty">缺少下装</button>
+          <button type="button" data-action="few">仅有两套</button>
+          <button type="button" data-action="error">读取失败</button>
+        </div>
+      </details>
+    </aside>
+    <section id="phone" class="phone" aria-label="手机界面原型">
+      <div id="screen" class="screen"></div>
+      <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+      <noscript><p class="pad">开启浏览器的 JavaScript 后，可操作原型。</p></noscript>
+    </section>
+  </main>
+</body>
+</html>

@@ -42,6 +42,9 @@ internal class WardrobeCollections(
         private set
     private val groupOffsets = mutableMapOf<Long, Float>()
     var draft by pager.observable(GroupDraft())
+    /** 从搭配带入的有效成员及位置，普通编辑为空。 */
+    var suggestedPieces by pager.observable(emptyList<SuggestionPiece>())
+        private set
     var slotMember by pager.observable<GroupMember?>(null)
         private set
     var slotText by pager.observable("")
@@ -176,20 +179,39 @@ internal class WardrobeCollections(
 
     /** 按当前节点编辑，或创建指定父级下的新组。 */
     fun editGroup(group: WardrobeGroup? = null, parentId: Long? = null) {
+        suggestedPieces = emptyList()
         draft = if (group == null) GroupDraft(parentId = parentId) else GroupDraft(group.id, group.name, group.kind, group.parentId)
+        go(Screen.GROUP_EDIT)
+    }
+
+    /** 用当前完整搭配预填新套装，其成员和位置在保存时一起写入。 */
+    fun editSuggestedOutfit(look: SuggestedLook) {
+        if (!look.complete()) return
+        suggestedPieces = look.pieces
+        draft = GroupDraft(kind = GroupKind.OUTFIT)
         go(Screen.GROUP_EDIT)
     }
 
     /** 保存名称并刷新目录和当前节点。 */
     fun saveGroup() = work(true) {
-        val id = backend.saveGroup(draft.id, draft.name, draft.kind, draft.parentId)
+        val slots = suggestedPieces.associate { it.garment.id to it.position.label }
+        val id = backend.saveGroup(draft.id, draft.name, draft.kind, draft.parentId, slots)
+        if (slots.isNotEmpty()) {
+            draft = draft.copy(id = id)
+            suggestedPieces = emptyList()
+        }
         groups = backend.groups()
         onChange(null)
         showGroup(id)
     }
 
     /** 退出创建时回到发起创建的层级。 */
-    fun backFromGroupEdit() = go(if (draft.id == null && draft.parentId == null) Screen.GROUPS else Screen.GROUP_DETAIL)
+    fun backFromGroupEdit() {
+        if (suggestedPieces.isNotEmpty()) {
+            suggestedPieces = emptyList()
+            go(Screen.SUGGESTION_FINISH)
+        } else go(if (draft.id == null && draft.parentId == null) Screen.GROUPS else Screen.GROUP_DETAIL)
+    }
 
     fun requestGroupDelete() { confirmGroupDelete = true }
 

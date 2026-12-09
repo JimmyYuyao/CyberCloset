@@ -165,6 +165,9 @@ interface WardrobeBackend {
     /** 分页读取衣物 [id] 的已穿来源。空 [before] 从最新记录开始，[limit] 为最多条数。 */
     suspend fun wornMatches(id: Long, before: WornCursor?, limit: Int): List<WornMatch>
 
+    /** 读取包含起点 [id] 的完整实穿成员，日期边界 [firstDay] 与 [lastDay] 均纳入。 */
+    suspend fun suggestionWear(id: Long, firstDay: String, lastDay: String): List<SuggestionWear>
+
     /** 读取稳定 ID 对应的记录及当前仍有效的档案。记录消失时返回空。 */
     suspend fun wearRecord(id: String): WearEntry?
 
@@ -202,9 +205,13 @@ interface WardrobeBackend {
      * @param name 分组显示名称。同一父级的同类型名称不能重复。
      * @param kind 新建分组的类型。改名时沿用已保存的类型。
      * @param parentId 新建分组的父节点 ID。为空时建在顶层，改名时沿用原父级。
+     * @param initialSlots 仅新建套装时指定的衣物 ID 到位置映射，与套装一同保存。
      * @throws WardrobeError 名称、父级或目标分组不符合约束时抛出。
      */
-    suspend fun saveGroup(id: Long?, name: String, kind: GroupKind, parentId: Long? = null): Long
+    suspend fun saveGroup(
+        id: Long?, name: String, kind: GroupKind, parentId: Long? = null,
+        initialSlots: Map<Long, String> = emptyMap(),
+    ): Long
 
     /** 将 [id] 的整个分支移到 [parentId] 下，空父级表示顶层。越界、重名或成环时抛出 [WardrobeError]，回滚写入。 */
     suspend fun moveGroup(id: Long, parentId: Long?)

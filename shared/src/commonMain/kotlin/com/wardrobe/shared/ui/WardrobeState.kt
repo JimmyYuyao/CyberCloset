@@ -21,6 +21,7 @@ internal enum class Screen {
     FILTER, FILTER_TYPES, COLORS, PHOTO, ALBUM, WEAR_COUNT, BRANDS, BRAND_DETAIL, BRAND_EDIT, GROUPS, GROUP_DETAIL, GROUP_EDIT, GROUP_SLOT,
     GARMENT_SELECTION, SPENDING, GROUP_PICKER, GROUP_SOURCES, SORT, WEAR_CALENDAR, WEAR_EDIT, WEAR_RECORD, WEAR_HISTORY, WEAR_MATCHES,
     STATISTICS, STATISTICS_PICKER, STATISTICS_ITEMS, MAIN_STYLE,
+    SUGGESTIONS, SUGGESTION_REPLACE, SUGGESTION_UNKNOWN, SUGGESTION_POSITION, SUGGESTION_FINISH,
 }
 
 internal enum class BrandMode { MANAGE, PICK_BRAND, PICK_SERIES, FILTER }
@@ -90,6 +91,8 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
     val collections = WardrobeCollections(backend, pager, scope, ::go, ::execute, ::groupChanged)
     val wear = WardrobeWear(backend, pager, scope, ::go, ::execute, ::wearChanged)
     val statistics = WardrobeStatistics(backend, pager, scope, ::go)
+    /** 管理从详情发起的本轮搭配和试选。 */
+    val suggestions = WardrobeSuggestions(backend, pager, scope, ::go)
     var mainStyleDraft by pager.observable("")
     var knownMainStyles by pager.observable(emptyList<String>())
         private set
@@ -948,6 +951,9 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
         if (target == Screen.WEAR_MATCHES) wear.refreshMatchesIfNeeded()
     }
 
+    /** 按当前替换页的候选确认一次替换，失败保留原搭配。 */
+    fun confirmSuggestionReplacement() = execute(blocking = true) { suggestions.confirmReplacement() }
+
     /** 优先关闭当前弹层，再按页面来源回退或处理未保存草稿。 */
     fun back() {
         if (busy) return
@@ -985,6 +991,11 @@ internal class WardrobeState(private val backend: WardrobeBackend, pager: PagerS
             Screen.STATISTICS -> statistics.back()
             Screen.STATISTICS_PICKER, Screen.STATISTICS_ITEMS -> go(Screen.STATISTICS)
             Screen.MAIN_STYLE -> go(if (bulkMainStyle) Screen.GARMENT_SELECTION else Screen.EDIT)
+            Screen.SUGGESTIONS -> suggestions.leave()
+            Screen.SUGGESTION_REPLACE -> suggestions.leaveReplacement()
+            Screen.SUGGESTION_UNKNOWN -> suggestions.leaveUnknown()
+            Screen.SUGGESTION_POSITION -> suggestions.leaveRole()
+            Screen.SUGGESTION_FINISH -> go(Screen.SUGGESTIONS)
             Screen.GROUP_DETAIL -> collections.backFromGroup()
             Screen.GROUP_SOURCES -> collections.closeSources()
             Screen.GROUP_EDIT -> collections.backFromGroupEdit()
